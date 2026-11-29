@@ -10,5 +10,6 @@ public interface EarlyAccessService{
  Settings update(SettingsUpdate request);
  Invitation invite(UUID id,Invite request,Authentication auth);
  void reject(UUID id);
+ InvitationDetails details(InvitationProof request);
  Registered register(Redeem request);
 }

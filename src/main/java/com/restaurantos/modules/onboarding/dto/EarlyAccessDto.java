@@ -18,5 +18,7 @@ public final class EarlyAccessDto {
  public record Invitation(String token,Instant expiresAt){}
  public record Redeem(@NotBlank @Pattern(regexp="[0-9a-f]{64}") String token,@NotBlank @Size(min=12,max=72) String password,
   @NotBlank @Size(max=150) String branchName,@AssertTrue boolean confirmRegistration){}
+ public record InvitationProof(@NotBlank @Pattern(regexp="[0-9a-f]{64}") String token){}
+ public record InvitationDetails(String restaurantName,String email,String planName,String billingCycle,long quotedPricePaise,Integer trialDays,Instant expiresAt){}
  public record Registered(UUID tenantId,UUID branchId){}
 }

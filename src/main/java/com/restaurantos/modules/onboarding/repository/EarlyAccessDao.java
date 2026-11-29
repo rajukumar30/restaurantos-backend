@@ -31,7 +31,8 @@ public class EarlyAccessDao{
  public List<Application> list(int offset){return jdbc.query(SELECT+" ORDER BY a.created_at DESC,a.id DESC LIMIT 50 OFFSET ?",this::row,offset);}
  public Optional<Application> lock(UUID id){return jdbc.query(SELECT+" WHERE a.id=? FOR UPDATE OF a",this::row,id).stream().findFirst();}
  public record Redemption(Application application,UUID approvedBy,Integer trialDays){}
- public Optional<Redemption> redeem(String hash){return jdbc.query(SELECT+" WHERE a.invite_hash=? AND a.status='INVITED' AND a.invite_expires_at>now() FOR UPDATE OF a",(r,i)->new Redemption(row(r,i),r.getObject("approved_by",UUID.class),r.getObject("trial_days",Integer.class)),hash).stream().findFirst();}
+ public Optional<Redemption> redeem(String hash){return invitation(hash,true);}
+ public Optional<Redemption> invitation(String hash,boolean lock){return jdbc.query(SELECT+" WHERE a.invite_hash=? AND a.status='INVITED' AND a.invite_expires_at>now()"+(lock?" FOR UPDATE OF a":""),(r,i)->new Redemption(row(r,i),r.getObject("approved_by",UUID.class),r.getObject("trial_days",Integer.class)),hash).stream().findFirst();}
  public int usedSlots(UUID exclude){return jdbc.queryForObject("""
  SELECT ((SELECT count(*) FROM tenants WHERE status='ACTIVE')+
  (SELECT count(*) FROM onboarding_applications WHERE status='INVITED' AND invite_expires_at>now() AND id<>?))::int

@@ -49,6 +49,11 @@ public class EarlyAccessServiceImpl implements EarlyAccessService{
   return new Invitation(token,expires);
  }
  @Transactional public void reject(UUID id){dao.settings(true);Application a=dao.lock(id).orElseThrow(()->error(HttpStatus.NOT_FOUND,"Application not found."));if(!Set.of("PENDING","INVITED").contains(a.status()))throw error(HttpStatus.CONFLICT,"Application cannot be rejected.");dao.reject(id);}
+ @Transactional(readOnly=true) public InvitationDetails details(InvitationProof r){
+  var proof=dao.invitation(hash(r.token()),false).orElseThrow(()->error(HttpStatus.BAD_REQUEST,"Invitation is invalid or expired."));
+  Application a=proof.application();
+  return new InvitationDetails(a.restaurantName(),a.email(),a.planName(),a.billingCycle(),a.quotedPricePaise(),proof.trialDays(),a.inviteExpiresAt());
+ }
  @Transactional public Registered register(Redeem r){
   if(r.password().getBytes(StandardCharsets.UTF_8).length>72)throw error(HttpStatus.BAD_REQUEST,"Password must be at most 72 UTF-8 bytes.");
   Settings settings=dao.settings(true);
