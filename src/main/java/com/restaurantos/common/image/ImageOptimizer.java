@@ -45,13 +45,21 @@ public final class ImageOptimizer {
  }
  private static Decoded decode(MultipartFile file,Kind kind)throws IOException{
   if(file==null||file.isEmpty()||file.getSize()>512000)throw bad("Upload a cropped, compressed photo under 500 KB.");
-  try(var input=ImageIO.createImageInputStream(new ByteArrayInputStream(file.getBytes()))){
+  byte[] bytes=file.getBytes();
+  // Reject executable/document disguises and appended payloads before handing data to a decoder.
+  boolean jpeg=bytes.length>=4&&(bytes[0]&255)==255&&(bytes[1]&255)==216&&(bytes[2]&255)==255&&(bytes[bytes.length-2]&255)==255&&(bytes[bytes.length-1]&255)==217;
+  byte[] signature={(byte)137,80,78,71,13,10,26,10};
+  byte[] end={0,0,0,0,73,69,78,68,(byte)174,66,96,(byte)130};
+  boolean png=bytes.length>=20&&java.util.Arrays.equals(bytes,0,8,signature,0,8)&&java.util.Arrays.equals(bytes,bytes.length-12,bytes.length,end,0,12);
+  String mime=file.getContentType();
+  if(!(jpeg&&"image/jpeg".equalsIgnoreCase(mime)||png&&"image/png".equalsIgnoreCase(mime)))throw bad("Only valid JPEG and PNG images are accepted.");
+  try(var input=new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))){
    var readers=ImageIO.getImageReaders(input);
    if(!readers.hasNext())throw new IOException("Unsupported image");
    var reader=readers.next();
    try{
     reader.setInput(input,true,true);String format=reader.getFormatName();
-    if(!("JPEG".equalsIgnoreCase(format)||"PNG".equalsIgnoreCase(format)))throw new IOException("Unsupported format");
+    if(!(jpeg&&"JPEG".equalsIgnoreCase(format)||png&&"PNG".equalsIgnoreCase(format)))throw new IOException("Unsupported format");
     int w=reader.getWidth(0),h=reader.getHeight(0);
     // Accept the previous client dimensions during rolling deployment; normalize before storage.
     boolean valid=switch(kind){

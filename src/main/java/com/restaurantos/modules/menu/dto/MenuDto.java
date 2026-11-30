@@ -1,26 +1,27 @@
 package com.restaurantos.modules.menu.dto;
+import com.restaurantos.common.validation.InputRules;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.util.*;
 public final class MenuDto {
  private MenuDto(){}
     public record CreateCategoryRequest(@NotNull UUID branchId,
-                                        @NotBlank @Size(max=100) String name,
+                                        @NotBlank @Size(max=100) @Pattern(regexp=InputRules.SINGLE_LINE,message="Control characters are not allowed") String name,
                                         @Size(max=300) String description,
                                         int sortOrder) {}
     public record CreateMenuItemRequest(@NotNull UUID branchId,
                                         @NotNull UUID categoryId,
-                                        @NotBlank @Size(max=150) String name,
+                                        @NotBlank @Size(max=150) @Pattern(regexp=InputRules.SINGLE_LINE,message="Control characters are not allowed") String name,
                                         @Size(max=500) String description,
-                                        @NotNull @DecimalMin("0.01") BigDecimal price,
-                                        @NotBlank String dietaryType,
+                                        @NotNull @DecimalMin("0.01") @DecimalMax("9999999.99") @Digits(integer=7,fraction=2) BigDecimal price,
+                                        @NotBlank @Pattern(regexp="VEG|EGG|NON_VEG") String dietaryType,
                                         @NotNull @jakarta.validation.constraints.Min(1)
                                         @jakarta.validation.constraints.Max(240) Integer prepTimeMinutes, Boolean available) {
  public CreateMenuItemRequest(UUID branchId,UUID categoryId,String name,String description,BigDecimal price,String dietaryType,Integer prepTimeMinutes){this(branchId,categoryId,name,description,price,dietaryType,prepTimeMinutes,true);}
  public boolean initiallyAvailable(){return !Boolean.FALSE.equals(available);}
  }
     public record UpdateMenuItemRequest(@NotNull UUID branchId,
-                                        @NotNull @DecimalMin("0.01") BigDecimal price,
+                                        @NotNull @DecimalMin("0.01") @DecimalMax("9999999.99") @Digits(integer=7,fraction=2) BigDecimal price,
                                         boolean available) {}
     public record MenuCategory(UUID id, String name, String description, int sortOrder,
                                boolean active, List<MenuItem> items) {}

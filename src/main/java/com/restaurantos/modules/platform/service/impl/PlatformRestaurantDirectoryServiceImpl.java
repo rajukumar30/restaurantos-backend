@@ -1,4 +1,5 @@
 package com.restaurantos.modules.platform.service.impl;
+import com.restaurantos.common.validation.InputRules;
 
 import com.restaurantos.modules.platform.dto.PlatformRestaurantDto.*;
 import com.restaurantos.modules.platform.repository.PlatformRestaurantDirectoryDao;
@@ -55,8 +56,8 @@ public class PlatformRestaurantDirectoryServiceImpl implements PlatformRestauran
         String status = request.status() == null ? before.status() : request.status();
         if (name.isBlank() || name.length() > 150)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Branch name must be 1–150 characters");
-        if (phone != null && phone.length() > 30)
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phone must be at most 30 characters");
+        if (request.phone() != null && !phone.matches(InputRules.OPTIONAL_INDIA_CONTACT))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid 10-digit Indian contact number");
         if (!"ACTIVE".equals(status) && !"INACTIVE".equals(status))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid branch status");
         dao.updateBranch(tenantId, branchId, name, phone, status);

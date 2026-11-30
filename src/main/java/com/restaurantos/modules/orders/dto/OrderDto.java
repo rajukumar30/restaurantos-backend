@@ -1,12 +1,13 @@
 package com.restaurantos.modules.orders.dto;
+import com.restaurantos.common.validation.InputRules;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.util.*;
 import java.math.BigDecimal;
 public final class OrderDto {
  private OrderDto(){}
-    public record PlaceOrderRequest(@NotEmpty List<@Valid OrderLineRequest> items,
-                                    @NotBlank @Size(min = 2, max = 120) String customerName,
+    public record PlaceOrderRequest(@NotEmpty @Size(max=50) List<@NotNull @Valid OrderLineRequest> items,
+                                    @NotBlank @Size(min = 2, max = 120) @Pattern(regexp=InputRules.SINGLE_LINE,message="Control characters are not allowed") String customerName,
                                     @NotBlank @Pattern(regexp = "\\+91[6-9][0-9]{9}") String customerPhone,
                                     @Size(max = 500) String notes) {}
     public record OrderLineRequest(@NotNull UUID menuItemId, @Min(1) @Max(20) int quantity) {}

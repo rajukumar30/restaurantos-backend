@@ -1,4 +1,5 @@
 package com.restaurantos.modules.auth.dto;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-public record LoginRequest(@NotBlank @Email String email,@NotBlank String password){}
+import jakarta.validation.constraints.Size;
+public record LoginRequest(@NotBlank @Email @Size(max=255) String email,@NotBlank @Size(max=100) String password){}

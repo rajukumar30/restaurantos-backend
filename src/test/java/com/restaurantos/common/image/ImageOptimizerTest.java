@@ -48,6 +48,13 @@ class ImageOptimizerTest {
   assertThrows(ResponseStatusException.class,()->ImageOptimizer.optimize(photo(200,200,false),ImageOptimizer.Kind.ITEM));
   assertThrows(ResponseStatusException.class,()->ImageOptimizer.optimize(new MockMultipartFile("image","x.jpg","image/jpeg",new byte[]{1,2,3}),ImageOptimizer.Kind.ITEM));
  }
+ @Test void rejectsDisguisedFilesAndAppendedData()throws IOException{
+  var valid=photo(256,256,true).getBytes();
+  assertThrows(ResponseStatusException.class,()->ImageOptimizer.optimize(new MockMultipartFile("image","logo.png","image/png","<svg xmlns='http://www.w3.org/2000/svg'/>".getBytes()),ImageOptimizer.Kind.LOGO));
+  assertThrows(ResponseStatusException.class,()->ImageOptimizer.optimize(new MockMultipartFile("image","logo.jpg","image/jpeg",valid),ImageOptimizer.Kind.LOGO));
+  var extra=java.util.Arrays.copyOf(valid,valid.length+8);
+  assertThrows(ResponseStatusException.class,()->ImageOptimizer.optimize(new MockMultipartFile("image","logo.png","image/png",extra),ImageOptimizer.Kind.LOGO));
+ }
  @Test void rejectsOversizedBytesBeforeDecode(){
   assertThrows(ResponseStatusException.class,()->ImageOptimizer.optimize(new MockMultipartFile("image","x.jpg","image/jpeg",new byte[512001]),ImageOptimizer.Kind.LOGO));
  }

@@ -1,4 +1,5 @@
 package com.restaurantos.modules.branding.dto;
+import com.restaurantos.common.validation.InputRules;
 
 import jakarta.validation.constraints.*;
 import java.util.Set;
@@ -15,7 +16,7 @@ public record BrandingSettings(
  @NotNull @Size(max=120) String bannerTitle,
  @NotNull @Size(max=300) String bannerText,
  @NotNull @Size(max=1000) String about,
- @NotNull @Size(max=40) String contactPhone,
+ @NotNull @Pattern(regexp=InputRules.OPTIONAL_INDIA_CONTACT,message="Enter a valid Indian contact number") String contactPhone,
  @NotNull @Size(max=300) String address,
  @NotNull @Size(max=200) String openingHours,
  @NotNull Boolean showBanner,
