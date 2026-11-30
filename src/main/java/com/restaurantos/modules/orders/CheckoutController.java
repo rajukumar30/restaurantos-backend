@@ -16,13 +16,13 @@ public class CheckoutController{
  public ApiResponse<Detail> guest(@PathVariable String qr,@PathVariable UUID order,@RequestHeader(value="X-Dining-Session",required=false) String session){var v=dining.require(qr,session,false,false);dining.requireOrder(v,order);return ApiResponse.success("Bill loaded",service.guestVisit(v.scope(),false));}
  @Transactional
  @PostMapping("/api/v1/public/qr/{qr}/orders/{order}/bill/checkout")
- public ApiResponse<Detail> beginGuest(@PathVariable String qr,@PathVariable UUID order,@RequestHeader(value="X-Dining-Session",required=false) String session){var v=dining.require(qr,session,true,false);dining.requireOrder(v,order);return ApiResponse.success("Checkout requested",service.guestVisit(v.scope(),true));}
+ public ApiResponse<Detail> beginGuest(@PathVariable String qr,@PathVariable UUID order,@RequestHeader(value="X-Dining-Session",required=false) String session){var v=dining.require(qr,session,true,false);dining.requireOrder(v,order);return ApiResponse.success("Checkout requested",service.guestCheckout(v.scope(),v.sessionId()));}
  @Transactional
  @GetMapping("/api/v1/public/qr/{qr}/visit/bill")
  public ApiResponse<Detail> current(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session){return ApiResponse.success("Current visit bill",service.guestVisit(dining.require(qr,session,false,false).scope(),false));}
  @Transactional
  @PostMapping("/api/v1/public/qr/{qr}/visit/bill/checkout")
- public ApiResponse<Detail> currentCheckout(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session){return ApiResponse.success("Checkout requested",service.guestVisit(dining.require(qr,session,true,false).scope(),true));}
+ public ApiResponse<Detail> currentCheckout(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session){var v=dining.require(qr,session,true,false);return ApiResponse.success("Checkout requested",service.guestCheckout(v.scope(),v.sessionId()));}
  @Transactional
  @PostMapping("/api/v1/public/qr/{qr}/visit/bill/disputes")
  public ApiResponse<Detail> report(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session,@Valid @RequestBody Report r){var v=dining.require(qr,session,true,false);return ApiResponse.success("Order flagged for review",service.report(v.scope(),v.sessionId(),r));}

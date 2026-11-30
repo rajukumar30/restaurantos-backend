@@ -56,7 +56,7 @@ public class CheckoutDao{
  public Detail detail(Scope s){return new Detail(bill(s),jdbc.query("""
  SELECT o.order_number,i.item_name,i.quantity,i.line_total FROM restaurant_orders o JOIN restaurant_order_items i ON i.tenant_id=o.tenant_id AND i.order_id=o.id
  WHERE o.tenant_id=? AND o.branch_id=? AND o.table_visit_id=? AND o.status<>'CANCELLED' ORDER BY o.created_at,o.id,i.created_at,i.id
- """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s));}
+ """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s),requestedCoupons(s).stream().map(RequestedCoupon::code).distinct().toList());}
  public Page page(UUID tenant,UUID branch,String filter,String search,int page,int size){
   String where=" WHERE v.tenant_id=? AND v.branch_id=? AND EXISTS(SELECT 1 FROM restaurant_orders o WHERE o.tenant_id=v.tenant_id AND o.branch_id=v.branch_id AND o.table_visit_id=v.id AND o.status<>'CANCELLED')";
   if("pending".equals(filter))where+=" AND v.status IN ('OPEN','PAYMENT_PENDING')";
@@ -93,17 +93,13 @@ public class CheckoutDao{
  public long customerUses(Scope s,UUID coupon,String phone){
   return jdbc.queryForObject("SELECT count(*) FROM checkout_promotion_redemptions WHERE tenant_id=? AND promotion_id=? AND customer_phone=? AND status IN ('RESERVED','REDEEMED')",Long.class,s.tenant(),coupon,phone);
  }
- public long priorVisits(Scope s,String phone){
+ public CustomerHistory customerHistory(Scope s,String phone){
   return jdbc.queryForObject("""
-   SELECT count(DISTINCT v.id) FROM restaurant_orders o JOIN table_visits v ON v.id=o.table_visit_id AND v.tenant_id=o.tenant_id AND v.branch_id=o.branch_id
-   WHERE o.tenant_id=? AND o.customer_phone=? AND o.status='SERVED' AND v.id<>? AND v.status IN ('PAID','CLOSED') AND v.floor_paid_at IS NOT NULL
-   """,Long.class,s.tenant(),phone,s.visit());
- }
- public boolean newOfferReserved(Scope s,String phone){
-  return Boolean.TRUE.equals(jdbc.queryForObject("""
-    SELECT EXISTS(SELECT 1 FROM checkout_promotion_redemptions r JOIN restaurant_promotions p ON p.id=r.promotion_id AND p.tenant_id=r.tenant_id
-    WHERE r.tenant_id=? AND r.customer_phone=? AND r.visit_id<>? AND r.status='RESERVED' AND p.customer_eligibility='NEW')
-    """,Boolean.class,s.tenant(),phone,s.visit()));
+   SELECT (SELECT count(DISTINCT v.id) FROM restaurant_orders o JOIN table_visits v ON v.id=o.table_visit_id AND v.tenant_id=o.tenant_id AND v.branch_id=o.branch_id
+    WHERE o.tenant_id=? AND o.customer_phone=? AND o.status='SERVED' AND v.id<>? AND v.status IN ('PAID','CLOSED') AND v.floor_paid_at IS NOT NULL) AS visits,
+   EXISTS(SELECT 1 FROM checkout_promotion_redemptions r JOIN restaurant_promotions p ON p.id=r.promotion_id AND p.tenant_id=r.tenant_id
+    WHERE r.tenant_id=? AND r.customer_phone=? AND r.visit_id<>? AND r.status='RESERVED' AND p.customer_eligibility='NEW') AS reserved
+   """,(r,i)->new CustomerHistory(r.getLong(1),r.getBoolean(2)),s.tenant(),phone,s.visit(),s.tenant(),phone,s.visit());
  }
  public void reserveGuest(Scope s,Coupon c,BigDecimal gross,BigDecimal discount,UUID actor,UUID session,String phone){
   if(jdbc.update("UPDATE restaurant_promotions SET usage_count=usage_count+1 WHERE tenant_id=? AND id=? AND (usage_limit IS NULL OR usage_count<usage_limit)",s.tenant(),c.id())!=1)throw new IllegalStateException("Coupon capacity changed");

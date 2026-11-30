@@ -20,4 +20,16 @@ class CheckoutCouponTest{
   assertEquals(n("7.19"),shares.stream().reduce(BigDecimal.ZERO,BigDecimal::add));
   for(int i=0;i<rows.size();i++)assertTrue(shares.get(i).signum()>=0&&shares.get(i).compareTo(rows.get(i).amount())<=0);
  }
+ @Test void firstVisitAndPerCustomerLimits(){
+  var c=new Coupon(UUID.randomUUID(),"WELCOME","PERCENT",n("20"),n("0"),"NEW",1,n("150"),1);
+  assertDoesNotThrow(()->CheckoutServiceImpl.checkEligibility(c,new CustomerHistory(0,false),0));
+  assertThrows(ResponseStatusException.class,()->CheckoutServiceImpl.checkEligibility(c,new CustomerHistory(1,false),0));
+  assertThrows(ResponseStatusException.class,()->CheckoutServiceImpl.checkEligibility(c,new CustomerHistory(0,true),0));
+  assertThrows(ResponseStatusException.class,()->CheckoutServiceImpl.checkEligibility(c,new CustomerHistory(0,false),1));
+  assertEquals(n("150.00"),CheckoutServiceImpl.calculateDiscount(c,n("1000")));
+  var repeat=new Coupon(UUID.randomUUID(),"REPEAT","FIXED",n("10"),n("0"),"RETURNING",3,null,5);
+  assertDoesNotThrow(()->CheckoutServiceImpl.checkEligibility(repeat,new CustomerHistory(5,false),2));
+  assertThrows(ResponseStatusException.class,()->CheckoutServiceImpl.checkEligibility(repeat,new CustomerHistory(4,false),2));
+  assertThrows(ResponseStatusException.class,()->CheckoutServiceImpl.checkEligibility(repeat,new CustomerHistory(5,false),3));
+ }
 }
