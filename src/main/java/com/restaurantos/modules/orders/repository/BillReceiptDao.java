@@ -52,12 +52,15 @@ public class BillReceiptDao {
     }
     public List<String> items(UUID visitId) {
         return jdbc.query("""
-            SELECT oi.item_name || ' x' || oi.quantity || '  INR ' || oi.line_total
-            FROM restaurant_orders o
-            JOIN restaurant_order_items oi ON oi.order_id=o.id AND oi.tenant_id=o.tenant_id
-            WHERE o.table_visit_id=? AND o.status <> 'CANCELLED'
-            ORDER BY o.created_at,oi.created_at
-            """, (rs,i) -> rs.getString(1), visitId);
+            SELECT label FROM (
+              SELECT oi.item_name || ' x' || oi.quantity || '  INR ' || oi.line_total AS label,0 AS sort,o.created_at AS order_at,oi.created_at AS item_at
+              FROM restaurant_orders o JOIN restaurant_order_items oi ON oi.order_id=o.id AND oi.tenant_id=o.tenant_id
+              WHERE o.table_visit_id=? AND o.status <> 'CANCELLED'
+              UNION ALL
+              SELECT 'Coupon ' || code || ' - INR ' || discount,1,created_at,created_at
+              FROM checkout_promotion_redemptions WHERE visit_id=? AND status='REDEEMED'
+            ) lines ORDER BY sort,order_at,item_at
+            """, (rs,i) -> rs.getString(1), visitId,visitId);
     }
     public BigDecimal total(UUID visitId) {
         return jdbc.queryForObject("""

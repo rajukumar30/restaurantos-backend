@@ -11,7 +11,11 @@ public final class CheckoutDto {
  public Bill(UUID visitId,UUID tableId,String tableName,String billNumber,String status,Instant openedAt,BigDecimal total,BigDecimal paid,BigDecimal due,int orderCount,int unfinished,String upiId,String merchantName,Instant requestedAt){this(visitId,tableId,tableName,billNumber,status,openedAt,total,paid,due,orderCount,unfinished,upiId,merchantName,requestedAt,0);}
  }
  public record Line(String orderNumber,String itemName,int quantity,BigDecimal lineTotal){}
- public record Detail(Bill bill,List<Line> items,List<Dispute> disputes){public Detail(Bill bill,List<Line> items){this(bill,items,List.of());}}
+ public record Discount(String code,BigDecimal subtotal,BigDecimal amount){}
+ public record Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount){public Detail(Bill bill,List<Line> items,List<Dispute> disputes){this(bill,items,disputes,null);}public Detail(Bill bill,List<Line> items){this(bill,items,List.of(),null);}}
+ public record CouponRequest(@NotNull UUID branchId,@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code){}
+ public record Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum){}
+ public record GrossOrder(UUID orderId,BigDecimal amount){}
  public record Dispute(UUID id,String orderNumber,String orderStatus,String status,String reason,String resolution,Instant createdAt){}
  public record Report(@NotBlank @Size(max=40) String orderNumber,@NotBlank @Size(max=250) String reason){}
  public record Resolve(@NotNull UUID branchId,@NotBlank @Size(max=10) String action,@NotBlank @Size(max=250) String reason){}

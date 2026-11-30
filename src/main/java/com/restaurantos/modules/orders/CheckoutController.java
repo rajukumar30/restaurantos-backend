@@ -34,6 +34,8 @@ public class CheckoutController{
  public ApiResponse<Detail> detail(@PathVariable UUID tenant,@PathVariable UUID visit,@RequestParam UUID branchId,Authentication auth){return ApiResponse.success("Bill loaded",service.detail(tenant,branchId,visit,auth));}
  @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/begin")
  public ApiResponse<Detail> begin(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody VisitAction r,Authentication auth){return ApiResponse.success("Checkout started",service.change(tenant,r.branchId(),visit,true,auth));}
+ @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/begin-with-coupon")
+ public ApiResponse<Detail> coupon(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody CouponRequest r,Authentication auth){return ApiResponse.success("Discount applied and checkout started",service.beginWithCoupon(tenant,visit,r,auth));}
  @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/resume")
  public ApiResponse<Detail> resume(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody VisitAction r,Authentication auth){return ApiResponse.success("Ordering resumed",service.change(tenant,r.branchId(),visit,false,auth));}
  @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/confirm")

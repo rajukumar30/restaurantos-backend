@@ -14,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.*;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 @Service
 public class CheckoutServiceImpl implements CheckoutService{
@@ -33,7 +34,35 @@ public class CheckoutServiceImpl implements CheckoutService{
  @Transactional(readOnly=true)
  public Detail detail(UUID tenant,UUID branch,UUID visit,Authentication auth){authorize(tenant,branch,auth);return dao.detail(scope(tenant,branch,visit));}
  @Transactional
- public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){authorize(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)begin(s);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.resume(s);notify(s);}return dao.detail(s);}
+ public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){authorize(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)begin(s);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
+ static BigDecimal calculateDiscount(Coupon c,BigDecimal subtotal){
+  if(subtotal.compareTo(c.minimum())<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Minimum bill amount not met.");
+  BigDecimal discount=("PERCENT".equals(c.type())?subtotal.multiply(c.value()).divide(BigDecimal.valueOf(100),2,RoundingMode.DOWN):c.value()).setScale(2,RoundingMode.DOWN);
+  // Zero-balance settlement requires a separate audited workflow; never bypass payment confirmation.
+  if(discount.signum()<=0||discount.compareTo(subtotal)>=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Coupon must leave a positive payable amount.");
+  return discount;
+ }
+ static List<BigDecimal> allocateDiscount(List<GrossOrder> rows,BigDecimal subtotal,BigDecimal discount){
+  var result=new ArrayList<BigDecimal>();BigDecimal gross=subtotal,left=discount;
+  for(var row:rows){BigDecimal share=gross.signum()==0?BigDecimal.ZERO:row.amount().compareTo(gross)==0?left:left.multiply(row.amount()).divide(gross,2,RoundingMode.DOWN);
+   result.add(share);gross=gross.subtract(row.amount());left=left.subtract(share);}
+  if(gross.signum()!=0||left.signum()!=0)throw new IllegalStateException("Discount allocation inconsistent");
+  return result;
+ }
+ @Transactional
+ public Detail beginWithCoupon(UUID tenant,UUID visit,CouponRequest r,Authentication auth){
+  UUID actor=authorize(tenant,r.branchId(),auth);var s=scope(tenant,r.branchId(),visit);dao.lock(s);var b=dao.bill(s);
+  String code=r.code().trim().toUpperCase(Locale.ROOT);
+  if("PAYMENT_PENDING".equals(b.status())){var existing=dao.discount(s);if(existing!=null&&existing.code().equals(code))return dao.detail(s);throw conflict("Checkout already started. Reopen it before changing the discount.");}
+  if(!"OPEN".equals(b.status())||b.disputes()>0||b.unfinished()!=0||b.orderCount()==0||b.paid().signum()!=0||b.due().signum()<=0)throw conflict("Only an undisputed, fully served, unpaid visit can use a coupon.");
+  var c=dao.lockCoupon(s,code).orElseThrow(()->new ResponseStatusException(HttpStatus.BAD_REQUEST,"Coupon is unavailable or expired."));
+  var rows=dao.grossOrders(s);var gross=rows.stream().map(GrossOrder::amount).reduce(BigDecimal.ZERO,BigDecimal::add);
+  if(rows.size()!=b.orderCount()||gross.compareTo(b.total())!=0)throw conflict("Bill changed. Refresh and try again.");
+  var discount=calculateDiscount(c,gross);var shares=allocateDiscount(rows,gross,discount);
+  dao.reserve(s,c,gross,discount,actor);
+  for(int i=0;i<rows.size();i++)if(shares.get(i).signum()>0)dao.discountOrder(s,rows.get(i).orderId(),shares.get(i));
+  begin(s);return dao.detail(s);
+ }
  @Transactional
  public Detail confirm(UUID tenant,UUID visit,Confirm r,Authentication auth){
   UUID actor=authorize(tenant,r.branchId(),auth);var s=scope(tenant,r.branchId(),visit);dao.lock(s);
@@ -46,7 +75,7 @@ public class CheckoutServiceImpl implements CheckoutService{
   var allocations=dao.allocations(s);if(allocations.stream().anyMatch(a->a.due().signum()<0)||allocations.stream().map(Allocation::due).reduce(BigDecimal.ZERO,BigDecimal::add).compareTo(b.due())!=0)throw conflict("Payment balances changed. Refresh before collecting.");
   dao.record(s,r.paymentKey(),method,ref,r.amount());boolean first=true;
   for(var a:allocations)if(a.due().signum()>0){dao.allocate(s,a,method,first?ref:null,actor);first=false;}
-  dao.settle(s);notify(s);return dao.detail(s);
+  dao.redeemCoupon(s);dao.settle(s);notify(s);return dao.detail(s);
  }
  @Transactional
  public Detail report(Scope s,UUID session,Report r){

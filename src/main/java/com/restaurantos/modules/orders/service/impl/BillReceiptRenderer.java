@@ -19,7 +19,7 @@ public class BillReceiptRenderer {
             PDPageContentStream stream = newPage(document);
             try {
                 float y = 790;
-                y = write(stream,bold,16,y,"RESTAURANTOS - PAID RECEIPT");
+                y = write(stream,bold,16,y,"ORVILO - PAID RECEIPT");
                 y = write(stream,regular,11,y,"Bill: " + billNumber);
                 y = write(stream,regular,11,y,"Table: " + tableName);
                 y -= 12;
@@ -27,7 +27,7 @@ public class BillReceiptRenderer {
                     if (y < 100) {
                         stream.close();
                         stream = newPage(document);
-                        y = write(stream,bold,12,790,"RESTAURANTOS - RECEIPT CONTINUED");
+                        y = write(stream,bold,12,790,"ORVILO - RECEIPT CONTINUED");
                         y = write(stream,regular,10,y,"Bill: " + billNumber);
                         y -= 12;
                     }

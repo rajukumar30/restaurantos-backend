@@ -8,9 +8,9 @@ public final class GrowthDto {
  private GrowthDto(){}
  public record ReplyRequest(@NotBlank @Size(max=1000) String message){}
  public record PromotionRequest(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code,
-  @Size(max=500) String description,@NotBlank String discountType,
-  @NotNull @DecimalMin("0.01") BigDecimal discountValue,
-  @NotNull @DecimalMin("0.00") BigDecimal minimumOrderAmount,
+  @Size(max=500) String description,@NotBlank @Pattern(regexp="PERCENT|FIXED") String discountType,
+  @NotNull @DecimalMin("0.01") @Digits(integer=10,fraction=2) BigDecimal discountValue,
+  @NotNull @DecimalMin("0.00") @Digits(integer=10,fraction=2) BigDecimal minimumOrderAmount,
   @NotNull OffsetDateTime startsAt,@NotNull OffsetDateTime endsAt,
   @Min(1) Integer usageLimit){}
  public record CustomerGroup(String name,String maskedPhone,long orders,long visits,BigDecimal orderValue,Instant lastOrderAt){}

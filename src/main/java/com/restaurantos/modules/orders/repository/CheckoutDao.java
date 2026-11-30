@@ -56,7 +56,7 @@ public class CheckoutDao{
  public Detail detail(Scope s){return new Detail(bill(s),jdbc.query("""
  SELECT o.order_number,i.item_name,i.quantity,i.line_total FROM restaurant_orders o JOIN restaurant_order_items i ON i.tenant_id=o.tenant_id AND i.order_id=o.id
  WHERE o.tenant_id=? AND o.branch_id=? AND o.table_visit_id=? AND o.status<>'CANCELLED' ORDER BY o.created_at,o.id,i.created_at,i.id
- """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s));}
+ """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s));}
  public Page page(UUID tenant,UUID branch,String filter,String search,int page,int size){
   String where=" WHERE v.tenant_id=? AND v.branch_id=? AND EXISTS(SELECT 1 FROM restaurant_orders o WHERE o.tenant_id=v.tenant_id AND o.branch_id=v.branch_id AND o.table_visit_id=v.id AND o.status<>'CANCELLED')";
   if("pending".equals(filter))where+=" AND v.status IN ('OPEN','PAYMENT_PENDING')";
@@ -69,6 +69,37 @@ public class CheckoutDao{
   var bills=jdbc.query(SELECT+FROM+AGG+" WHERE v.id IN (SELECT v.id "+FROM+where+" ORDER BY v.opened_at DESC,v.id LIMIT ? OFFSET ?) ORDER BY v.opened_at DESC,v.id",this::map,args.toArray());
   return new Page(bills,total,p,size);
  }
+ public Discount discount(Scope s){
+  return jdbc.query("SELECT code,subtotal,discount FROM checkout_promotion_redemptions WHERE tenant_id=? AND branch_id=? AND visit_id=? AND status IN ('RESERVED','REDEEMED')",(r,i)->new Discount(r.getString(1),r.getBigDecimal(2),r.getBigDecimal(3)),s.tenant(),s.branch(),s.visit()).stream().findFirst().orElse(null);
+ }
+ public Optional<Coupon> lockCoupon(Scope s,String code){
+  return jdbc.query("""
+   SELECT id,code,discount_type,discount_value,minimum_order_amount FROM restaurant_promotions
+   WHERE tenant_id=? AND code=? AND active AND starts_at<=now() AND ends_at>now()
+   AND (usage_limit IS NULL OR usage_count<usage_limit) FOR UPDATE
+   """,(r,i)->new Coupon(r.getObject(1,UUID.class),r.getString(2),r.getString(3),r.getBigDecimal(4),r.getBigDecimal(5)),s.tenant(),code).stream().findFirst();
+ }
+ public List<GrossOrder> grossOrders(Scope s){
+  return jdbc.query("""
+   SELECT id,total_amount FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=?
+   AND status='SERVED' AND checkout_discount=0 ORDER BY id FOR UPDATE
+   """,(r,i)->new GrossOrder(r.getObject(1,UUID.class),r.getBigDecimal(2)),s.tenant(),s.branch(),s.visit());
+ }
+ public void reserve(Scope s,Coupon c,BigDecimal gross,BigDecimal discount,UUID actor){
+  if(jdbc.update("UPDATE restaurant_promotions SET usage_count=usage_count+1 WHERE tenant_id=? AND id=? AND (usage_limit IS NULL OR usage_count<usage_limit)",s.tenant(),c.id())!=1)throw new IllegalStateException("Coupon capacity changed");
+  jdbc.update("INSERT INTO checkout_promotion_redemptions(tenant_id,branch_id,visit_id,promotion_id,code,subtotal,discount,status,actor_id) VALUES(?,?,?,?,?,?,?,'RESERVED',?)",s.tenant(),s.branch(),s.visit(),c.id(),c.code(),gross,discount,actor);
+ }
+ public void discountOrder(Scope s,UUID order,BigDecimal amount){
+  if(jdbc.update("UPDATE restaurant_orders SET total_amount=total_amount-?,checkout_discount=? WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND id=? AND status='SERVED' AND checkout_discount=0 AND total_amount>=?",amount,amount,s.tenant(),s.branch(),s.visit(),order,amount)!=1)throw new IllegalStateException("Order changed during discount");
+ }
+ public void releaseCoupon(Scope s){
+  var ids=jdbc.query("UPDATE checkout_promotion_redemptions SET status='RELEASED',resolved_at=now() WHERE tenant_id=? AND branch_id=? AND visit_id=? AND status='RESERVED' RETURNING promotion_id",(r,i)->r.getObject(1,UUID.class),s.tenant(),s.branch(),s.visit());
+  if(ids.isEmpty())return;
+  if(ids.size()!=1)throw new IllegalStateException("Multiple active coupons");
+  if(jdbc.update("UPDATE restaurant_promotions SET usage_count=usage_count-1 WHERE tenant_id=? AND id=? AND usage_count>0",s.tenant(),ids.getFirst())!=1)throw new IllegalStateException("Coupon usage inconsistent");
+  jdbc.update("UPDATE restaurant_orders SET total_amount=total_amount+checkout_discount,checkout_discount=0 WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND checkout_discount>0",s.tenant(),s.branch(),s.visit());
+ }
+ public void redeemCoupon(Scope s){jdbc.update("UPDATE checkout_promotion_redemptions SET status='REDEEMED',resolved_at=now() WHERE tenant_id=? AND branch_id=? AND visit_id=? AND status='RESERVED'",s.tenant(),s.branch(),s.visit());}
  public Merchant merchant(UUID tenant,UUID branch){return jdbc.query("SELECT upi_id,merchant_name FROM branch_checkout_settings WHERE tenant_id=? AND branch_id=?",(r,i)->new Merchant(r.getString(1),r.getString(2)),tenant,branch).stream().findFirst().orElse(new Merchant(null,null));}
  public void merchant(UUID tenant,UUID branch,Merchant m){jdbc.update("""
  INSERT INTO branch_checkout_settings(tenant_id,branch_id,upi_id,merchant_name) VALUES(?,?,?,?)
