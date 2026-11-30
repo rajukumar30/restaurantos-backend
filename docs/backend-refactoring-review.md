@@ -1,4 +1,4 @@
-# RestaurantOS Backend Refactoring — Architecture Review
+# Orvilo Backend Refactoring — Architecture Review
 
 Branch: `chore/bootstrap` (continuation after `abf93fa6`, Growth Management).
 

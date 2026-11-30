@@ -59,9 +59,9 @@ public class EarlyAccessServiceImpl implements EarlyAccessService{
   Settings settings=dao.settings(true);
   var proof=dao.redeem(hash(r.token())).orElseThrow(()->error(HttpStatus.BAD_REQUEST,"Invitation is invalid or expired."));
   Application a=proof.application();
-  if(dao.usedSlots(a.id())>=settings.maxActiveRestaurants())throw error(HttpStatus.CONFLICT,"Pilot capacity reached. Contact Krlio.");
+  if(dao.usedSlots(a.id())>=settings.maxActiveRestaurants())throw error(HttpStatus.CONFLICT,"Pilot capacity reached. Contact Orvilo.");
   Plan plan=checkPlan(a);
-  if(dao.accountExists(a.email()))throw error(HttpStatus.CONFLICT,"Account already exists. Contact Krlio.");
+  if(dao.accountExists(a.email()))throw error(HttpStatus.CONFLICT,"Account already exists. Contact Orvilo.");
   var created=restaurants.create(new CreateRestaurantRequest(a.restaurantName(),r.branchName(),a.ownerName(),a.email(),r.password(),a.phone(),a.phone(),null));
   LocalDate start=LocalDate.now(ZoneOffset.UTC),end=proof.trialDays()==null?null:start.plusDays(proof.trialDays()-1);
   // Paid plans are only provisioned as explicit, time-bounded complimentary pilots. No auto-renewal or charge.
@@ -69,7 +69,7 @@ public class EarlyAccessServiceImpl implements EarlyAccessService{
   subscriptions.assign(new Assign(created.tenantId(),a.planId(),a.billingCycle(),start,end,end),new UsernamePasswordAuthenticationToken(proof.approvedBy(),null,List.of()));
   dao.complete(a.id(),created.tenantId());return new Registered(created.tenantId(),created.branchId());
  }
- private Plan checkPlan(Application a){Plan p=dao.activePlan(a.planId()).orElseThrow(()->error(HttpStatus.CONFLICT,"Selected plan is no longer active. Contact Krlio."));if(price(p,a.billingCycle())!=a.quotedPricePaise())throw error(HttpStatus.CONFLICT,"Selected plan price changed. Contact Krlio.");return p;}
+ private Plan checkPlan(Application a){Plan p=dao.activePlan(a.planId()).orElseThrow(()->error(HttpStatus.CONFLICT,"Selected plan is no longer active. Contact Orvilo."));if(price(p,a.billingCycle())!=a.quotedPricePaise())throw error(HttpStatus.CONFLICT,"Selected plan price changed. Contact Orvilo.");return p;}
  private static long price(Plan p,String cycle){return "ANNUAL".equals(cycle)?p.annualPricePaise():p.monthlyPricePaise();}
  private static ResponseStatusException error(HttpStatus s,String msg){return new ResponseStatusException(s,msg);}
  static String hash(String token){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}}

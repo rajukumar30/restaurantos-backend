@@ -13,7 +13,7 @@
     <groupId>com.restaurantos</groupId>
     <artifactId>restaurantos-backend</artifactId>
     <version>0.1.0-SNAPSHOT</version>
-    <name>RestaurantOS Backend</name>
+    <name>Orvilo Backend</name>
     <description>Multi-tenant restaurant ordering and operations platform</description>
 
     <properties>

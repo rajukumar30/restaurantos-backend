@@ -51,11 +51,11 @@ public class PlatformInvoiceEmailDispatcher {
                 SimpleMailMessage message=new SimpleMailMessage();
                 message.setFrom(from);
                 message.setTo(recipient);
-                message.setSubject("RestaurantOS subscription invoice reminder");
-                message.setText("Hello,\n\nYour RestaurantOS subscription invoice for "+
+                message.setSubject("Orvilo subscription invoice reminder");
+                message.setText("Hello,\n\nYour Orvilo subscription invoice for "+
                     name+" is "+String.format(java.util.Locale.ROOT,"INR %.2f",amount/100.0)+
-                    " and is due on "+due+".\n\nPlease sign in to RestaurantOS and open Owner > Billing & invoices to review it. "+
-                    "Payment links are not available yet; contact RestaurantOS support to arrange payment.\n\nRestaurantOS");
+                    " and is due on "+due+".\n\nPlease sign in to Orvilo and open Owner > Billing & invoices to review it. "+
+                    "Payment links are not available yet; contact Orvilo support to arrange payment.\n\nOrvilo");
                 mail.send(message);
                 dao.sent(id);
             }catch(Exception ex){
