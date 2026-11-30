@@ -12,7 +12,7 @@ import java.util.*;
 @Repository
 public class OrderSecurityDao{
  private final JdbcTemplate jdbc;public OrderSecurityDao(JdbcTemplate jdbc){this.jdbc=jdbc;}
- public static Settings defaults(){return new Settings("SECURE",new BigDecimal("1000"),new BigDecimal("2000"),6);}
+ public static Settings defaults(){return new Settings("EXPRESS",new BigDecimal("1000"),new BigDecimal("2000"),6);}
  public Settings settings(UUID tenant,UUID branch){return jdbc.query("SELECT mode,max_order_amount,max_visit_amount,max_units FROM branch_order_security WHERE tenant_id=? AND branch_id=?",(r,i)->new Settings(r.getString(1),r.getBigDecimal(2),r.getBigDecimal(3),r.getInt(4)),tenant,branch).stream().findFirst().orElseGet(OrderSecurityDao::defaults);}
  public void save(UUID tenant,Update r,UUID actor){jdbc.update("""
  INSERT INTO branch_order_security(tenant_id,branch_id,mode,max_order_amount,max_visit_amount,max_units,updated_by) VALUES(?,?,?,?,?,?,?)

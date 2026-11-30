@@ -40,6 +40,9 @@ class OrderSecurityRoutingTest {
   when(orders.findAvailableItems(eq(scope.tenant()),eq(scope.branch()),anyMap())).thenReturn(List.of(new ValidatedOrderLine(item,"Rice",new BigDecimal("100"),1)));
   when(orders.findActiveTable("qr")).thenReturn(List.of(new QrTable(scope.table(),scope.tenant(),scope.branch(),"Table 1")));
  }
+ @Test void unconfiguredBranchDefaultsToScanAndOrderWithLimits(){
+  var defaults=OrderSecurityDao.defaults();assertEquals("EXPRESS",defaults.mode());assertEquals(new BigDecimal("1000"),defaults.maxOrderAmount());assertEquals(new BigDecimal("2000"),defaults.maxVisitAmount());assertEquals(6,defaults.maxUnits());
+ }
  @Test void unverifiedSessionCannotOrderInSecureMode(){setup("SECURE",false);assertThrows(ResponseStatusException.class,()->service.submit("qr","token",request,key));verifyNoInteractions(placement);}
  @Test void strictOrderIsHeldAndNeverPlaced(){setup("STRICT",true);var receipt=service.submit("qr","token",request,key);assertEquals("AWAITING_REVIEW",receipt.status());verifyNoInteractions(placement);verify(dao).insert(any(),eq(receipt.orderId()),eq(receipt.orderNumber()),eq(key),anyString(),anyString(),eq(new BigDecimal("100")),anyString(),anyString(),any());}
  @Test void expressLowValueOrderIsScopedAndMarkedUnverified(){setup("EXPRESS",false);UUID order=UUID.randomUUID();when(placement.placeChecked("qr",request,key,scope.visit(),null,new BigDecimal("100"))).thenReturn(new OrderReceipt(order,"R1","Table 1",new BigDecimal("100"),"NEW"));assertEquals("NEW",service.submit("qr","token",request,key).status());verify(dao).markUnverified(new Visit(scope,session,"OPEN",false),order);}
