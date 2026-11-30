@@ -36,18 +36,18 @@ public class GrowthDao {
    SELECT id,code,description,discount_type AS "discountType",
     discount_value AS "discountValue",minimum_order_amount AS "minimumOrderAmount",
     starts_at AS "startsAt",ends_at AS "endsAt",usage_limit AS "usageLimit",
-    usage_count AS "usageCount",active
+    usage_count AS "usageCount",active,customer_eligibility AS "customerEligibility",per_customer_limit AS "perCustomerLimit",max_discount AS "maxDiscount",public_offer AS "publicOffer",minimum_prior_visits AS "minimumPriorVisits"
    FROM restaurant_promotions WHERE tenant_id=? ORDER BY created_at DESC LIMIT 500
    """,tenantId);
  }
  public void create(UUID id,UUID tenantId,PromotionRequest req){
   jdbc.update("""
    INSERT INTO restaurant_promotions
-    (id,tenant_id,code,description,discount_type,discount_value,minimum_order_amount,starts_at,ends_at,usage_limit)
-   VALUES(?,?,?,?,?,?,?,?,?,?)
+    (id,tenant_id,code,description,discount_type,discount_value,minimum_order_amount,starts_at,ends_at,usage_limit,customer_eligibility,per_customer_limit,max_discount,public_offer,minimum_prior_visits)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
    """,id,tenantId,req.code().toUpperCase(Locale.ROOT),req.description(),
    req.discountType(),req.discountValue(),req.minimumOrderAmount(),
-   Timestamp.from(req.startsAt().toInstant()),Timestamp.from(req.endsAt().toInstant()),req.usageLimit());
+   Timestamp.from(req.startsAt().toInstant()),Timestamp.from(req.endsAt().toInstant()),req.usageLimit(),Objects.requireNonNullElse(req.customerEligibility(),"ALL"),req.perCustomerLimit(),req.maxDiscount(),Boolean.TRUE.equals(req.publicOffer()),Objects.requireNonNullElse(req.minimumPriorVisits(),1));
  }
  public CustomerDirectory customers(UUID tenant,int page,String search){
   // Phone numbers were supplied by guests, not verified identity. Never expose full phone numbers here.
@@ -58,12 +58,7 @@ public class GrowthDao {
      (array_agg(customer_name ORDER BY created_at DESC,id DESC))[1] AS name
     FROM restaurant_orders
     WHERE tenant_id=? AND status<>'CANCELLED' AND created_at>=now()-interval '365 days'
-     AND customer_phone ~ '^[+]91[6-9][0-9]{9}
-  return jdbc.update("UPDATE restaurant_promotions SET active=? WHERE id=? AND tenant_id=?",
-   active,promotionId,tenantId);
- }
-}
-
+     AND customer_phone ~ '^[+]91[6-9][0-9]{9}$'
     GROUP BY customer_phone
    ), filtered AS (
     SELECT * FROM grouped WHERE strpos(lower(coalesce(name,'')),lower(?))>0 OR strpos(right(customer_phone,4),?)>0

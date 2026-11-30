@@ -9,7 +9,8 @@ public final class OrderDto {
     public record PlaceOrderRequest(@NotEmpty @Size(max=50) List<@NotNull @Valid OrderLineRequest> items,
                                     @NotBlank @Size(min = 2, max = 120) @Pattern(regexp=InputRules.SINGLE_LINE,message="Control characters are not allowed") String customerName,
                                     @NotBlank @Pattern(regexp = "\\+91[6-9][0-9]{9}") String customerPhone,
-                                    @Size(max = 500) String notes) {}
+                                    @Size(max = 500) String notes,
+                                    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) @Pattern(regexp="[A-Z0-9_-]{3,40}") String couponCode) {public PlaceOrderRequest(List<OrderLineRequest> items,String customerName,String customerPhone,String notes){this(items,customerName,customerPhone,notes,null);}}
     public record OrderLineRequest(@NotNull UUID menuItemId, @Min(1) @Max(20) int quantity) {}
     public record UpdateOrderStatusRequest(@NotNull UUID branchId, @NotNull @Size(max = 20) String status) {}
     public record OrderReceipt(UUID orderId, String orderNumber, String tableName,

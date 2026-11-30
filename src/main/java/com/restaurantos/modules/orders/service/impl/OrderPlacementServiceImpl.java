@@ -43,6 +43,7 @@ public class OrderPlacementServiceImpl implements OrderPlacementService {
    StringBuilder canonical=new StringBuilder(request.customerName().trim()).append('|')
     .append(request.customerPhone()).append('|')
     .append(request.notes()==null?"":request.notes().trim());
+   if(request.couponCode()!=null)canonical.append("|coupon:").append(request.couponCode());
    quantities.entrySet().stream().sorted(Map.Entry.comparingByKey())
     .forEach(e->canonical.append('|').append(e.getKey()).append(':').append(e.getValue()));
    try{
@@ -87,6 +88,7 @@ public class OrderPlacementServiceImpl implements OrderPlacementService {
   String orderNumber="R"+(reservedId==null?UUID.randomUUID():reservedId).toString().replace("-","").substring(0,9).toUpperCase(Locale.ROOT);
   String notes=request.notes()==null||request.notes().isBlank()?null:request.notes().trim();
   dao.createOrder(orderId,orderNumber,table,visitId,request.customerName().trim(),request.customerPhone(),notes,total,idempotencyKey,requestHash);
+  if(request.couponCode()!=null)dao.requestCoupon(table,orderId,request.couponCode());
   dao.createOrderItems(table.tenantId(),orderId,lines);
   events.publishAfterCommit(new RealtimeEvent(UUID.randomUUID(),"ORDER_CREATED",table.tenantId(),table.branchId(),orderId,1,java.time.Instant.now(),Map.of("tableId",table.tableId().toString())));
   return new OrderReceipt(orderId,orderNumber,table.displayName(),total,"NEW");

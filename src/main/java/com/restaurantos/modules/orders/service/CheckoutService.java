@@ -8,6 +8,8 @@ public interface CheckoutService{
  Page page(UUID tenant,UUID branch,String filter,String search,int page,int size,Authentication auth);
  Detail detail(UUID tenant,UUID branch,UUID visit,Authentication auth);
  Detail change(UUID tenant,UUID branch,UUID visit,boolean begin,Authentication auth);
+ Detail guestCoupon(Scope scope,UUID session,String code);
+ Detail beginWithoutCoupon(UUID tenant,UUID branch,UUID visit,Authentication auth);
  Detail beginWithCoupon(UUID tenant,UUID visit,CouponRequest request,Authentication auth);
  Detail confirm(UUID tenant,UUID visit,Confirm request,Authentication auth);
  Detail report(Scope scope,UUID session,Report report);

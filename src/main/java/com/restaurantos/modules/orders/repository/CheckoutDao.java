@@ -74,10 +74,40 @@ public class CheckoutDao{
  }
  public Optional<Coupon> lockCoupon(Scope s,String code){
   return jdbc.query("""
-   SELECT id,code,discount_type,discount_value,minimum_order_amount FROM restaurant_promotions
+   SELECT id,code,discount_type,discount_value,minimum_order_amount,customer_eligibility,per_customer_limit,max_discount,minimum_prior_visits FROM restaurant_promotions
    WHERE tenant_id=? AND code=? AND active AND starts_at<=now() AND ends_at>now()
    AND (usage_limit IS NULL OR usage_count<usage_limit) FOR UPDATE
-   """,(r,i)->new Coupon(r.getObject(1,UUID.class),r.getString(2),r.getString(3),r.getBigDecimal(4),r.getBigDecimal(5)),s.tenant(),code).stream().findFirst();
+   """,(r,i)->new Coupon(r.getObject(1,UUID.class),r.getString(2),r.getString(3),r.getBigDecimal(4),r.getBigDecimal(5),r.getString(6),r.getObject(7,Integer.class),r.getBigDecimal(8),r.getInt(9)),s.tenant(),code).stream().findFirst();
+ }
+ public List<RequestedCoupon> requestedCoupons(Scope s){
+  return jdbc.query("SELECT DISTINCT requested_coupon,customer_phone FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND status<>'CANCELLED' AND requested_coupon IS NOT NULL ORDER BY requested_coupon,customer_phone LIMIT 51",(r,i)->new RequestedCoupon(r.getString(1),r.getString(2)),s.tenant(),s.branch(),s.visit());
+ }
+ public String customerPhone(Scope s,String code,UUID session){
+  return jdbc.query("""
+   SELECT customer_phone FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND status='SERVED'
+    AND customer_phone ~ '^[+]91[6-9][0-9]{9}$' AND (CAST(? AS uuid) IS NULL OR dining_session_id=?)
+   ORDER BY CASE WHEN requested_coupon=? THEN 0 ELSE 1 END,created_at,id LIMIT 1
+   """,(r,i)->r.getString(1),s.tenant(),s.branch(),s.visit(),session,session,code).stream().findFirst().orElse(null);
+ }
+ public void lockCustomer(Scope s,String phone){jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",(r,i)->0,s.tenant()+":"+phone);}
+ public long customerUses(Scope s,UUID coupon,String phone){
+  return jdbc.queryForObject("SELECT count(*) FROM checkout_promotion_redemptions WHERE tenant_id=? AND promotion_id=? AND customer_phone=? AND status IN ('RESERVED','REDEEMED')",Long.class,s.tenant(),coupon,phone);
+ }
+ public long priorVisits(Scope s,String phone){
+  return jdbc.queryForObject("""
+   SELECT count(DISTINCT v.id) FROM restaurant_orders o JOIN table_visits v ON v.id=o.table_visit_id AND v.tenant_id=o.tenant_id AND v.branch_id=o.branch_id
+   WHERE o.tenant_id=? AND o.customer_phone=? AND o.status='SERVED' AND v.id<>? AND v.status IN ('PAID','CLOSED') AND v.floor_paid_at IS NOT NULL
+   """,Long.class,s.tenant(),phone,s.visit());
+ }
+ public boolean newOfferReserved(Scope s,String phone){
+  return Boolean.TRUE.equals(jdbc.queryForObject("""
+    SELECT EXISTS(SELECT 1 FROM checkout_promotion_redemptions r JOIN restaurant_promotions p ON p.id=r.promotion_id AND p.tenant_id=r.tenant_id
+    WHERE r.tenant_id=? AND r.customer_phone=? AND r.visit_id<>? AND r.status='RESERVED' AND p.customer_eligibility='NEW')
+    """,Boolean.class,s.tenant(),phone,s.visit()));
+ }
+ public void reserveGuest(Scope s,Coupon c,BigDecimal gross,BigDecimal discount,UUID actor,UUID session,String phone){
+  if(jdbc.update("UPDATE restaurant_promotions SET usage_count=usage_count+1 WHERE tenant_id=? AND id=? AND (usage_limit IS NULL OR usage_count<usage_limit)",s.tenant(),c.id())!=1)throw new IllegalStateException("Coupon capacity changed");
+  jdbc.update("INSERT INTO checkout_promotion_redemptions(tenant_id,branch_id,visit_id,promotion_id,code,subtotal,discount,status,actor_id,guest_session_id,customer_phone) VALUES(?,?,?,?,?,?,?,'RESERVED',?,?,?)",s.tenant(),s.branch(),s.visit(),c.id(),c.code(),gross,discount,actor,session,phone);
  }
  public List<GrossOrder> grossOrders(Scope s){
   return jdbc.query("""

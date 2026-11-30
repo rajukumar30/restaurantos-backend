@@ -12,7 +12,9 @@ public final class GrowthDto {
   @NotNull @DecimalMin("0.01") @Digits(integer=10,fraction=2) BigDecimal discountValue,
   @NotNull @DecimalMin("0.00") @Digits(integer=10,fraction=2) BigDecimal minimumOrderAmount,
   @NotNull OffsetDateTime startsAt,@NotNull OffsetDateTime endsAt,
-  @Min(1) Integer usageLimit){}
+  @Min(1) @Max(1000000) Integer usageLimit,@Pattern(regexp="ALL|NEW|RETURNING") String customerEligibility,
+  @Min(1) @Max(10000) Integer perCustomerLimit,@DecimalMin("0.01") @Digits(integer=10,fraction=2) BigDecimal maxDiscount,
+  Boolean publicOffer,@Min(1) @Max(10000) Integer minimumPriorVisits){}
  public record CustomerGroup(String name,String maskedPhone,long orders,long visits,BigDecimal orderValue,Instant lastOrderAt){}
  public record CustomerDirectory(List<CustomerGroup> items,long total,long repeatGroups,BigDecimal orderValue,int page,int size,int lookbackDays){}
  public record PromotionStatusRequest(@NotNull Boolean active){}

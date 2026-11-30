@@ -36,6 +36,11 @@ public class CheckoutController{
  public ApiResponse<Detail> begin(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody VisitAction r,Authentication auth){return ApiResponse.success("Checkout started",service.change(tenant,r.branchId(),visit,true,auth));}
  @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/begin-with-coupon")
  public ApiResponse<Detail> coupon(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody CouponRequest r,Authentication auth){return ApiResponse.success("Discount applied and checkout started",service.beginWithCoupon(tenant,visit,r,auth));}
+ @Transactional
+ @PostMapping("/api/v1/public/qr/{qr}/visit/bill/checkout-coupon")
+ public ApiResponse<Detail> guestCoupon(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session,@Valid @RequestBody GuestCouponRequest r){var v=dining.require(qr,session,true,false);return ApiResponse.success("Discount applied",service.guestCoupon(v.scope(),v.sessionId(),r.code()));}
+ @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/begin-without-coupon")
+ public ApiResponse<Detail> noCoupon(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody VisitAction r,Authentication auth){return ApiResponse.success("Checkout started without coupon",service.beginWithoutCoupon(tenant,r.branchId(),visit,auth));}
  @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/resume")
  public ApiResponse<Detail> resume(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody VisitAction r,Authentication auth){return ApiResponse.success("Ordering resumed",service.change(tenant,r.branchId(),visit,false,auth));}
  @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/confirm")

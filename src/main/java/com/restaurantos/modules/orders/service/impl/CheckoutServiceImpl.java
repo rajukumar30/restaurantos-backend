@@ -34,11 +34,14 @@ public class CheckoutServiceImpl implements CheckoutService{
  @Transactional(readOnly=true)
  public Detail detail(UUID tenant,UUID branch,UUID visit,Authentication auth){authorize(tenant,branch,auth);return dao.detail(scope(tenant,branch,visit));}
  @Transactional
- public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){authorize(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)begin(s);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
+ public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){UUID actor=authorize(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start){var requests=dao.requestedCoupons(s);if(requests==null||requests.isEmpty()||!"OPEN".equals(dao.bill(s).status()))begin(s);else{var codes=requests.stream().map(RequestedCoupon::code).distinct().toList();if(codes.size()!=1)throw conflict("Multiple guest coupons requested. Choose one or start without a coupon.");return applyCoupon(s,actor,null,codes.getFirst());}}else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
+ @Transactional public Detail beginWithoutCoupon(UUID tenant,UUID branch,UUID visit,Authentication auth){authorize(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);begin(s);return dao.detail(s);}
+ @Transactional public Detail guestCoupon(Scope s,UUID session,String code){features.require(s.tenant(),"GUEST_ORDERING");dao.lock(s);return applyCoupon(s,null,session,code);}
  static BigDecimal calculateDiscount(Coupon c,BigDecimal subtotal){
   if(subtotal.compareTo(new BigDecimal("9999999999.99"))>0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Bill amount exceeds supported limit.");
   if(subtotal.compareTo(c.minimum())<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Minimum bill amount not met.");
   BigDecimal discount=("PERCENT".equals(c.type())?subtotal.multiply(c.value()).divide(BigDecimal.valueOf(100),2,RoundingMode.DOWN):c.value()).setScale(2,RoundingMode.DOWN);
+  if(c.maxDiscount()!=null)discount=discount.min(c.maxDiscount()).setScale(2,RoundingMode.DOWN);
   // Zero-balance settlement requires a separate audited workflow; never bypass payment confirmation.
   if(discount.signum()<=0||discount.compareTo(subtotal)>=0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Coupon must leave a positive payable amount.");
   return discount;
@@ -52,15 +55,21 @@ public class CheckoutServiceImpl implements CheckoutService{
  }
  @Transactional
  public Detail beginWithCoupon(UUID tenant,UUID visit,CouponRequest r,Authentication auth){
-  UUID actor=authorize(tenant,r.branchId(),auth);var s=scope(tenant,r.branchId(),visit);dao.lock(s);var b=dao.bill(s);
-  String code=r.code().trim().toUpperCase(Locale.ROOT);
+  UUID actor=authorize(tenant,r.branchId(),auth);var s=scope(tenant,r.branchId(),visit);dao.lock(s);return applyCoupon(s,actor,null,r.code());
+ }
+ private Detail applyCoupon(Scope s,UUID actor,UUID session,String rawCode){var b=dao.bill(s);
+  String code=rawCode.trim().toUpperCase(Locale.ROOT);
   if("PAYMENT_PENDING".equals(b.status())){var existing=dao.discount(s);if(existing!=null&&existing.code().equals(code))return dao.detail(s);throw conflict("Checkout already started. Reopen it before changing the discount.");}
   if(!"OPEN".equals(b.status())||b.disputes()>0||b.unfinished()!=0||b.orderCount()==0||b.paid().signum()!=0||b.due().signum()<=0)throw conflict("Only an undisputed, fully served, unpaid visit can use a coupon.");
   var c=dao.lockCoupon(s,code).orElseThrow(()->new ResponseStatusException(HttpStatus.BAD_REQUEST,"Coupon is unavailable or expired."));
+  String phone=dao.customerPhone(s,code,session);
+  boolean restricted=!"ALL".equals(c.eligibility())||c.perCustomerLimit()!=null;
+  if((restricted||session!=null)&&phone==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Coupon requires a valid contact number on an accepted order.");
+  if(restricted){dao.lockCustomer(s,phone);long previous=dao.priorVisits(s,phone);if(("NEW".equals(c.eligibility())&&(previous>0||dao.newOfferReserved(s,phone)))||("RETURNING".equals(c.eligibility())&&previous<c.minimumPriorVisits())||(c.perCustomerLimit()!=null&&dao.customerUses(s,c.id(),phone)>=c.perCustomerLimit()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Coupon eligibility or customer usage limit not met.");}
   var rows=dao.grossOrders(s);var gross=rows.stream().map(GrossOrder::amount).reduce(BigDecimal.ZERO,BigDecimal::add);
   if(rows.size()!=b.orderCount()||gross.compareTo(b.total())!=0)throw conflict("Bill changed. Refresh and try again.");
   var discount=calculateDiscount(c,gross);var shares=allocateDiscount(rows,gross,discount);
-  dao.reserve(s,c,gross,discount,actor);
+  if(phone==null&&session==null)dao.reserve(s,c,gross,discount,actor);else dao.reserveGuest(s,c,gross,discount,actor,session,phone);
   for(int i=0;i<rows.size();i++)if(shares.get(i).signum()>0)dao.discountOrder(s,rows.get(i).orderId(),shares.get(i));
   begin(s);return dao.detail(s);
  }

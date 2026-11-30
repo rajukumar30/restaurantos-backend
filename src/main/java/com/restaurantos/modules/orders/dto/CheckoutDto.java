@@ -14,7 +14,9 @@ public final class CheckoutDto {
  public record Discount(String code,BigDecimal subtotal,BigDecimal amount){}
  public record Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount){public Detail(Bill bill,List<Line> items,List<Dispute> disputes){this(bill,items,disputes,null);}public Detail(Bill bill,List<Line> items){this(bill,items,List.of(),null);}}
  public record CouponRequest(@NotNull UUID branchId,@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code){}
- public record Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum){}
+ public record Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum,String eligibility,Integer perCustomerLimit,BigDecimal maxDiscount,int minimumPriorVisits){public Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum){this(id,code,type,value,minimum,"ALL",null,null,1);}}
+ public record GuestCouponRequest(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code){}
+ public record RequestedCoupon(String code,String phone){}
  public record GrossOrder(UUID orderId,BigDecimal amount){}
  public record Dispute(UUID id,String orderNumber,String orderStatus,String status,String reason,String resolution,Instant createdAt){}
  public record Report(@NotBlank @Size(max=40) String orderNumber,@NotBlank @Size(max=250) String reason){}
