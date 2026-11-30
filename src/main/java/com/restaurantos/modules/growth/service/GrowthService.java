@@ -8,5 +8,5 @@ public interface GrowthService {
  List<Map<String,Object>> promotions(UUID tenantId,Authentication auth);
  Map<String,Object> createPromotion(UUID tenantId,PromotionRequest req,Authentication auth);
  Map<String,Object> updatePromotion(UUID tenantId,UUID promotionId,PromotionStatusRequest req,Authentication auth);
- List<Map<String,Object>> customers(UUID tenantId,Authentication auth);
+ CustomerDirectory customers(UUID tenantId,int page,String search,Authentication auth);
 }

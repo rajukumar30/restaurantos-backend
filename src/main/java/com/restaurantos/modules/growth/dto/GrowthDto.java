@@ -2,6 +2,8 @@ package com.restaurantos.modules.growth.dto;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.time.Instant;
+import java.util.List;
 public final class GrowthDto {
  private GrowthDto(){}
  public record ReplyRequest(@NotBlank @Size(max=1000) String message){}
@@ -11,5 +13,7 @@ public final class GrowthDto {
   @NotNull @DecimalMin("0.00") BigDecimal minimumOrderAmount,
   @NotNull OffsetDateTime startsAt,@NotNull OffsetDateTime endsAt,
   @Min(1) Integer usageLimit){}
+ public record CustomerGroup(String name,String maskedPhone,long orders,long visits,BigDecimal orderValue,Instant lastOrderAt){}
+ public record CustomerDirectory(List<CustomerGroup> items,long total,long repeatGroups,BigDecimal orderValue,int page,int size,int lookbackDays){}
  public record PromotionStatusRequest(@NotNull Boolean active){}
 }

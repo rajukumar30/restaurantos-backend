@@ -35,7 +35,7 @@ public class GrowthController {
   return ApiResponse.success("Promotion updated",service.updatePromotion(tenantId,promotionId,req,auth));
  }
  @GetMapping("/customers/analytics")
- public ApiResponse<List<Map<String,Object>>> customers(@PathVariable UUID tenantId,Authentication auth){
-  return ApiResponse.success("No identified customer profiles yet",service.customers(tenantId,auth));
+ public ApiResponse<CustomerDirectory> customers(@PathVariable UUID tenantId,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="") String search,Authentication auth){
+  return ApiResponse.success("Customer activity loaded",service.customers(tenantId,page,search,auth));
  }
 }

@@ -1,5 +1,6 @@
 package com.restaurantos.modules.growth.repository;
-import com.restaurantos.modules.growth.dto.GrowthDto.PromotionRequest;
+import com.restaurantos.modules.growth.dto.GrowthDto.*;
+import java.math.BigDecimal;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import java.sql.Timestamp;
@@ -47,6 +48,37 @@ public class GrowthDao {
    req.discountType(),req.discountValue(),req.minimumOrderAmount(),
    Timestamp.from(req.startsAt().toInstant()),Timestamp.from(req.endsAt().toInstant()),req.usageLimit());
  }
+ public CustomerDirectory customers(UUID tenant,int page,String search){
+  // Phone numbers were supplied by guests, not verified identity. Never expose full phone numbers here.
+  var rows=jdbc.query("""
+   WITH grouped AS (
+    SELECT customer_phone,count(*) AS orders,count(DISTINCT coalesce(table_visit_id,id)) AS visits,
+     sum(total_amount) AS value,max(created_at) AS last_at,
+     (array_agg(customer_name ORDER BY created_at DESC,id DESC))[1] AS name
+    FROM restaurant_orders
+    WHERE tenant_id=? AND status<>'CANCELLED' AND created_at>=now()-interval '365 days'
+     AND customer_phone ~ '^[+]91[6-9][0-9]{9}
+  return jdbc.update("UPDATE restaurant_promotions SET active=? WHERE id=? AND tenant_id=?",
+   active,promotionId,tenantId);
+ }
+}
+
+    GROUP BY customer_phone
+   ), filtered AS (
+    SELECT * FROM grouped WHERE strpos(lower(coalesce(name,'')),lower(?))>0 OR strpos(right(customer_phone,4),?)>0
+   ), summary AS (
+    SELECT count(*) AS total,count(*) FILTER(WHERE visits>1) AS repeat_groups,coalesce(sum(value),0) AS order_value FROM filtered
+   ), paged AS (
+    SELECT name,right(customer_phone,4) AS suffix,orders,visits,value,last_at FROM filtered
+    ORDER BY last_at DESC,customer_phone LIMIT 50 OFFSET ?
+   )
+   SELECT summary.*,paged.* FROM summary LEFT JOIN paged ON true ORDER BY last_at DESC NULLS LAST
+   """,(r,i)->new DirectoryRow(r.getLong("total"),r.getLong("repeat_groups"),r.getBigDecimal("order_value"),
+    r.getString("suffix")==null?null:new CustomerGroup(r.getString("name"),"+91 ••••••"+r.getString("suffix"),r.getLong("orders"),r.getLong("visits"),r.getBigDecimal("value"),r.getTimestamp("last_at").toInstant())),tenant,search,search,page*50);
+  if(rows.isEmpty())return new CustomerDirectory(List.of(),0,0,BigDecimal.ZERO,page,50,365);
+  var summary=rows.getFirst();return new CustomerDirectory(rows.stream().map(DirectoryRow::item).filter(Objects::nonNull).toList(),summary.total(),summary.repeat(),summary.value(),page,50,365);
+ }
+ private record DirectoryRow(long total,long repeat,BigDecimal value,CustomerGroup item){}
  public int setActive(UUID tenantId,UUID promotionId,boolean active){
   return jdbc.update("UPDATE restaurant_promotions SET active=? WHERE id=? AND tenant_id=?",
    active,promotionId,tenantId);

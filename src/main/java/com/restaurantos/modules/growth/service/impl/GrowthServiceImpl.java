@@ -12,7 +12,8 @@ import java.util.*;
 @Service
 public class GrowthServiceImpl implements GrowthService {
  private final GrowthDao dao;
- public GrowthServiceImpl(GrowthDao dao){this.dao=dao;}
+ private final com.restaurantos.modules.platform.TenantFeatureAccess features;
+ public GrowthServiceImpl(GrowthDao dao,com.restaurantos.modules.platform.TenantFeatureAccess features){this.dao=dao;this.features=features;}
  private void owner(Authentication auth,UUID tenantId){
   if(auth==null||!(auth.getPrincipal() instanceof UUID userId))
    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Login required");
@@ -56,7 +57,9 @@ public class GrowthServiceImpl implements GrowthService {
   return Map.of("id",promotionId);
  }
  @Transactional(readOnly=true)
- public List<Map<String,Object>> customers(UUID tenantId,Authentication auth){
-  owner(auth,tenantId);return List.of();
+ public CustomerDirectory customers(UUID tenantId,int page,String search,Authentication auth){
+  owner(auth,tenantId);features.require(tenantId,"OWNER_ANALYTICS");
+  if(page<0||page>200||search==null||search.length()>80)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid customer filters");
+  return dao.customers(tenantId,page,search.strip());
  }
 }
