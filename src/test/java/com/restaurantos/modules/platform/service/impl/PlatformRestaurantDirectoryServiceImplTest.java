@@ -36,14 +36,22 @@ class PlatformRestaurantDirectoryServiceImplTest {
             () -> service.update(tenant, new UpdateRestaurant(null, "DELETED"), auth())).getStatusCode());
         verify(dao, never()).updateRestaurant(any(), any(), any());
     }
+    @Test void invalidPhoneCannotReachDatabaseUpdate() {
+        UUID branch = UUID.randomUUID();
+        when(dao.find(tenant)).thenReturn(restaurant());
+        when(dao.branchForUpdate(tenant, branch)).thenReturn(new BranchDetail(branch,"Main","MAIN",null,"ACTIVE","Asia/Kolkata","{}"));
+        for(String bad: new String[]{"1234","98765432101","abc","98765 43210"})
+          assertEquals(HttpStatus.BAD_REQUEST,assertThrows(ResponseStatusException.class,()->service.updateBranch(tenant,branch,new UpdateBranch("Main",bad,null),auth())).getStatusCode());
+        verify(dao,never()).updateBranch(any(),any(),any(),any(),any());
+    }
     @Test void branchUpdateIsTenantScoped() {
         UUID branch = UUID.randomUUID();
         when(dao.find(tenant)).thenReturn(restaurant());
         when(dao.branchForUpdate(tenant, branch)).thenReturn(
             new BranchDetail(branch, "Main", "MAIN", null, "ACTIVE", "Asia/Kolkata", "{}"));
         BranchDetail updated = service.updateBranch(tenant, branch,
-            new UpdateBranch("New name", "1234", null), auth());
+            new UpdateBranch("New name", "+919876543210", null), auth());
         assertEquals("MAIN", updated.branchCode());
-        verify(dao).updateBranch(tenant, branch, "New name", "1234", "ACTIVE");
+        verify(dao).updateBranch(tenant, branch, "New name", "+919876543210", "ACTIVE");
     }
 }
