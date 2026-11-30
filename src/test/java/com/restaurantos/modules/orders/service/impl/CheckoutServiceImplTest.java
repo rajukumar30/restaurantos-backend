@@ -31,4 +31,37 @@ class CheckoutServiceImplTest {
  @Test void staffCannotChangeMerchantWithoutTenantWideManagement(){authorized(bill("OPEN",0));assertThrows(ResponseStatusException.class,()->service.merchant(tenant,branch,new Merchant("merchant@bank","Restaurant"),auth));verify(dao,never()).merchant(any(),any(),any());}
  @Test void openDisputeBlocksPayment(){var original=bill("PAYMENT_PENDING",0);var disputed=new Bill(original.visitId(),original.tableId(),original.tableName(),original.billNumber(),original.status(),original.openedAt(),original.total(),original.paid(),original.due(),original.orderCount(),0,original.upiId(),original.merchantName(),original.requestedAt(),1);authorized(disputed);assertThrows(ResponseStatusException.class,()->service.confirm(tenant,visit,payment("CASH",null,new BigDecimal("1184.00")),auth));verify(dao,never()).record(any(),any(),any(),any(),any());}
  @Test void voidRequiresOpenBillAndUnpaidOrder(){authorized(bill("PAYMENT_PENDING",0));UUID dispute=UUID.randomUUID(),order=UUID.randomUUID();when(dao.disputedOrder(scope,dispute)).thenReturn(Optional.of(order));assertThrows(ResponseStatusException.class,()->service.resolve(tenant,visit,dispute,new Resolve(branch,"VOID","Unknown order"),auth));verify(dao,never()).voidUnpaidOrder(any(),any());}
+ private Bill couponBill(String status,BigDecimal amount){
+  return new Bill(visit,table,"Table 1","B1",status,Instant.now(),amount,BigDecimal.ZERO,amount,2,0,"merchant@bank","Restaurant",null);
+ }
+ @Test void couponReservesAndFreezesServerCalculatedBill(){
+  var original=couponBill("OPEN",new BigDecimal("300.00"));var net=couponBill("OPEN",new BigDecimal("270.00"));
+  authorized(original);when(dao.bill(scope)).thenReturn(original,net);
+  var c=new Coupon(UUID.randomUUID(),"SAVE10","PERCENT",new BigDecimal("10"),BigDecimal.ZERO);
+  var a=new GrossOrder(UUID.randomUUID(),new BigDecimal("100.00"));var b=new GrossOrder(UUID.randomUUID(),new BigDecimal("200.00"));
+  when(dao.lockCoupon(scope,"SAVE10")).thenReturn(Optional.of(c));when(dao.grossOrders(scope)).thenReturn(List.of(a,b));
+  service.beginWithCoupon(tenant,visit,new CouponRequest(branch,"save10"),auth);
+  var ordered=inOrder(dao);ordered.verify(dao).lock(scope);ordered.verify(dao).lockCoupon(scope,"SAVE10");ordered.verify(dao).reserve(scope,c,new BigDecimal("300.00"),new BigDecimal("30.00"),actor);
+  ordered.verify(dao).discountOrder(scope,a.orderId(),new BigDecimal("10.00"));ordered.verify(dao).discountOrder(scope,b.orderId(),new BigDecimal("20.00"));ordered.verify(dao).begin(scope,net);
+ }
+ @Test void retrySameCouponDoesNotConsumeAgain(){
+  authorized(couponBill("PAYMENT_PENDING",new BigDecimal("270.00")));when(dao.discount(scope)).thenReturn(new Discount("SAVE10",new BigDecimal("300.00"),new BigDecimal("30.00")));
+  service.beginWithCoupon(tenant,visit,new CouponRequest(branch,"SAVE10"),auth);
+  verify(dao,never()).lockCoupon(any(),any());verify(dao,never()).reserve(any(),any(),any(),any(),any());
+  assertThrows(ResponseStatusException.class,()->service.beginWithCoupon(tenant,visit,new CouponRequest(branch,"OTHER"),auth));
+ }
+ @Test void paidOrPartiallyPaidBillsCannotBeDiscounted(){
+  authorized(bill("OPEN",0));assertThrows(ResponseStatusException.class,()->service.beginWithCoupon(tenant,visit,new CouponRequest(branch,"SAVE10"),auth));
+  when(dao.bill(scope)).thenReturn(couponBill("PAID",new BigDecimal("270.00")));
+  assertThrows(ResponseStatusException.class,()->service.beginWithCoupon(tenant,visit,new CouponRequest(branch,"SAVE10"),auth));verify(dao,never()).lockCoupon(any(),any());
+ }
+ @Test void reopeningReleasesReservationBeforeResuming(){
+  authorized(couponBill("PAYMENT_PENDING",new BigDecimal("270.00")));service.change(tenant,branch,visit,false,auth);
+  var ordered=inOrder(dao);ordered.verify(dao).lock(scope);ordered.verify(dao).releaseCoupon(scope);ordered.verify(dao).resume(scope);
+ }
+ @Test void unavailableCouponCannotChangeBill(){
+  authorized(couponBill("OPEN",new BigDecimal("300.00")));when(dao.lockCoupon(scope,"SAVE10")).thenReturn(Optional.empty());
+  assertThrows(ResponseStatusException.class,()->service.beginWithCoupon(tenant,visit,new CouponRequest(branch,"SAVE10"),auth));
+  verify(dao,never()).reserve(any(),any(),any(),any(),any());verify(dao,never()).begin(any(),any());
+ }
 }

@@ -36,6 +36,7 @@ public class CheckoutServiceImpl implements CheckoutService{
  @Transactional
  public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){authorize(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)begin(s);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
  static BigDecimal calculateDiscount(Coupon c,BigDecimal subtotal){
+  if(subtotal.compareTo(new BigDecimal("9999999999.99"))>0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Bill amount exceeds supported limit.");
   if(subtotal.compareTo(c.minimum())<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Minimum bill amount not met.");
   BigDecimal discount=("PERCENT".equals(c.type())?subtotal.multiply(c.value()).divide(BigDecimal.valueOf(100),2,RoundingMode.DOWN):c.value()).setScale(2,RoundingMode.DOWN);
   // Zero-balance settlement requires a separate audited workflow; never bypass payment confirmation.
