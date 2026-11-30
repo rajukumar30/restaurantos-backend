@@ -15,7 +15,7 @@ public class GrowthDao {
    JOIN user_roles ur ON ur.tenant_id=tu.tenant_id AND ur.tenant_user_id=tu.id
    JOIN roles r ON r.id=ur.role_id
    WHERE tu.tenant_id=? AND tu.user_id=? AND tu.status='ACTIVE'
-    AND ur.branch_id IS NULL AND UPPER(r.display_name) LIKE '%OWNER%'
+    AND ur.branch_id IS NULL AND r.role_key IN ('OWNER','RESTAURANT_OWNER')
    """,Integer.class,tenantId,userId);
   return count!=null&&count>0;
  }
