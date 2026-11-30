@@ -22,9 +22,10 @@ public class GrowthDao {
  }
  public List<Map<String,Object>> feedback(UUID tenantId){
   return jdbc.queryForList("""
-   SELECT id,rating,comment,customer_name AS "customerName",
-    created_at AS "createdAt",owner_reply AS "ownerReply"
-   FROM customer_feedback WHERE tenant_id=? ORDER BY created_at DESC LIMIT 500
+   SELECT f.id,f.rating,f.comment,f.customer_name AS "customerName",
+    f.created_at AS "createdAt",f.owner_reply AS "ownerReply",v.bill_number AS "orderNumber"
+   FROM customer_feedback f LEFT JOIN table_visits v ON v.id=f.visit_id AND v.tenant_id=f.tenant_id
+   WHERE f.tenant_id=? ORDER BY f.created_at DESC LIMIT 500
    """,tenantId);
  }
  public int reply(UUID tenantId,UUID id,String message){
