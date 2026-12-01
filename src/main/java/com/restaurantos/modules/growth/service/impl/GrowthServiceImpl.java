@@ -33,17 +33,22 @@ public class GrowthServiceImpl implements GrowthService {
  }
  @Transactional(readOnly=true)
  public List<Map<String,Object>> promotions(UUID tenantId,Authentication auth){
-  owner(auth,tenantId);return dao.promotions(tenantId);
+  owner(auth,tenantId);features.require(tenantId,"GUEST_ORDERING");return dao.promotions(tenantId);
  }
  @Transactional
  public Map<String,Object> createPromotion(UUID tenantId,PromotionRequest req,Authentication auth){
-  owner(auth,tenantId);
+  owner(auth,tenantId);features.require(tenantId,"GUEST_ORDERING");
   if(!Set.of("PERCENT","FIXED").contains(req.discountType())||
    ("PERCENT".equals(req.discountType())&&req.discountValue().compareTo(BigDecimal.valueOf(100))>0)||
    !req.endsAt().isAfter(req.startsAt()))
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid promotion rules");
+  if((req.localStart()==null)!=(req.localEnd()==null) ||
+     (req.localStart()!=null && !req.localStart().isBefore(req.localEnd())))
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose a start and later end time on the same day");
+  if(req.branchId()!=null && !dao.activeBranch(tenantId,req.branchId()))
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose an active branch in this restaurant");
   UUID id=UUID.randomUUID();
-  try{dao.create(id,tenantId,req);}
+  try{dao.create(id,tenantId,req);dao.audit(tenantId,id,(UUID)auth.getPrincipal(),"CREATED");}
   catch(org.springframework.dao.DuplicateKeyException e){
    throw new ResponseStatusException(HttpStatus.CONFLICT,"Coupon code already exists for this restaurant");
   }
@@ -51,9 +56,10 @@ public class GrowthServiceImpl implements GrowthService {
  }
  @Transactional
  public Map<String,Object> updatePromotion(UUID tenantId,UUID promotionId,PromotionStatusRequest req,Authentication auth){
-  owner(auth,tenantId);
+  owner(auth,tenantId);features.require(tenantId,"GUEST_ORDERING");
   if(dao.setActive(tenantId,promotionId,req.active())==0)
    throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Promotion not found");
+  dao.audit(tenantId,promotionId,(UUID)auth.getPrincipal(),req.active()?"ENABLED":"DISABLED");
   return Map.of("id",promotionId);
  }
  @Transactional(readOnly=true)

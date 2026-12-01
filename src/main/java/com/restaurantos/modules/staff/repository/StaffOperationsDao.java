@@ -1,4 +1,5 @@
 package com.restaurantos.modules.staff.repository;
+import com.restaurantos.modules.orders.repository.OrderStatusGuard;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import java.util.*;
@@ -41,10 +42,11 @@ public class StaffOperationsDao {
   return jdbc.queryForObject("SELECT COALESCE((SELECT service_mode FROM restaurant_branch_service_settings WHERE tenant_id=? AND branch_id=?),'WAITER_CONFIRMED')",String.class,tenantId,branchId);
  }
  public int updateStatus(UUID tenantId,UUID branchId,UUID orderId,String target,String from){
+  OrderStatusGuard.lockTable(jdbc,tenantId,branchId,orderId);
   return jdbc.update("""
    UPDATE restaurant_orders SET status=?,updated_at=NOW()
    WHERE tenant_id=? AND branch_id=? AND id=? AND status=?
-   """,target,tenantId,branchId,orderId,from);
+   """ + OrderStatusGuard.MUTABLE,target,tenantId,branchId,orderId,from);
  }
  public void recordKitchenHandoff(UUID tenantId,UUID branchId,UUID orderId,UUID actorId){
   jdbc.update("""

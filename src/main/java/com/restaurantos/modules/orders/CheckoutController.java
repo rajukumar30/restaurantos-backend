@@ -22,7 +22,7 @@ public class CheckoutController{
  public ApiResponse<Detail> current(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session){return ApiResponse.success("Current visit bill",service.guestVisit(dining.require(qr,session,false,false).scope(),false));}
  @Transactional
  @PostMapping("/api/v1/public/qr/{qr}/visit/bill/checkout")
- public ApiResponse<Detail> currentCheckout(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session){var v=dining.require(qr,session,true,false);return ApiResponse.success("Checkout requested",service.guestCheckout(v.scope(),v.sessionId()));}
+ public ApiResponse<Detail> currentCheckout(@PathVariable String qr,@RequestParam(required=false) Long couponRevision,@RequestHeader(value="X-Dining-Session",required=false) String session){var v=dining.require(qr,session,true,false);return ApiResponse.success("Checkout requested",service.guestCheckout(v.scope(),v.sessionId(),couponRevision));}
  @Transactional
  @PostMapping("/api/v1/public/qr/{qr}/visit/bill/disputes")
  public ApiResponse<Detail> report(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session,@Valid @RequestBody Report r){var v=dining.require(qr,session,true,false);return ApiResponse.success("Order flagged for review",service.report(v.scope(),v.sessionId(),r));}
@@ -36,6 +36,12 @@ public class CheckoutController{
  public ApiResponse<Detail> begin(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody VisitAction r,Authentication auth){return ApiResponse.success("Checkout started",service.change(tenant,r.branchId(),visit,true,auth));}
  @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/begin-with-coupon")
  public ApiResponse<Detail> coupon(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody CouponRequest r,Authentication auth){return ApiResponse.success("Discount applied and checkout started",service.beginWithCoupon(tenant,visit,r,auth));}
+ @Transactional
+ @PutMapping("/api/v1/public/qr/{qr}/visit/bill/coupon-selection")
+ public ApiResponse<Detail> selectCoupon(@PathVariable String qr,@RequestHeader("X-Dining-Session") String session,@Valid @RequestBody CouponSelection selection){
+  var visit=dining.require(qr,session,true,true);
+  return ApiResponse.success("Table coupon selection updated",service.selectCoupon(visit.scope(),visit.sessionId(),selection));
+ }
  @Transactional
  @PostMapping("/api/v1/public/qr/{qr}/visit/bill/checkout-coupon")
  public ApiResponse<Detail> guestCoupon(@PathVariable String qr,@RequestHeader(value="X-Dining-Session",required=false) String session,@Valid @RequestBody GuestCouponRequest r){var v=dining.require(qr,session,true,false);return ApiResponse.success("Discount applied",service.guestCoupon(v.scope(),v.sessionId(),r.code()));}

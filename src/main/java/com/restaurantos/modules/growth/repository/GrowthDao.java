@@ -33,21 +33,34 @@ public class GrowthDao {
  }
  public List<Map<String,Object>> promotions(UUID tenantId){
   return jdbc.queryForList("""
-   SELECT id,code,description,discount_type AS "discountType",
+   SELECT p.id,p.title,code,description,discount_type AS "discountType",
     discount_value AS "discountValue",minimum_order_amount AS "minimumOrderAmount",
     starts_at AS "startsAt",ends_at AS "endsAt",usage_limit AS "usageLimit",
     usage_count AS "usageCount",active,customer_eligibility AS "customerEligibility",per_customer_limit AS "perCustomerLimit",max_discount AS "maxDiscount",public_offer AS "publicOffer",minimum_prior_visits AS "minimumPriorVisits"
-   FROM restaurant_promotions WHERE tenant_id=? ORDER BY created_at DESC LIMIT 500
+   ,p.branch_id AS "branchId",b.name AS "branchName",p.weekday_mask AS "weekdayMask",
+    p.local_start::text AS "localStart",p.local_end::text AS "localEnd",
+    stats.reserved,stats.redeemed,stats.released,stats.spend,stats.oldest AS "oldestReservation",
+    (SELECT a.created_at FROM promotion_audit a WHERE a.tenant_id=p.tenant_id AND a.promotion_id=p.id ORDER BY a.id DESC LIMIT 1) AS "lastChange"
+   FROM (SELECT * FROM restaurant_promotions WHERE tenant_id=? ORDER BY created_at DESC,id LIMIT 500) p
+   LEFT JOIN branches b ON b.id=p.branch_id AND b.tenant_id=p.tenant_id
+   CROSS JOIN LATERAL (SELECT min(created_at) FILTER(WHERE status='RESERVED') AS oldest,count(*) FILTER(WHERE status='RESERVED') AS reserved,
+    count(*) FILTER(WHERE status='REDEEMED') AS redeemed,count(*) FILTER(WHERE status='RELEASED') AS released,
+    coalesce(sum(discount) FILTER(WHERE status='REDEEMED'),0) AS spend
+    FROM checkout_promotion_redemptions WHERE tenant_id=p.tenant_id AND promotion_id=p.id) stats
+   ORDER BY p.created_at DESC,p.id
    """,tenantId);
+ }
+ public boolean activeBranch(UUID tenant,UUID branch){
+  return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM branches WHERE tenant_id=? AND id=? AND status='ACTIVE')",Boolean.class,tenant,branch));
  }
  public void create(UUID id,UUID tenantId,PromotionRequest req){
   jdbc.update("""
    INSERT INTO restaurant_promotions
-    (id,tenant_id,code,description,discount_type,discount_value,minimum_order_amount,starts_at,ends_at,usage_limit,customer_eligibility,per_customer_limit,max_discount,public_offer,minimum_prior_visits)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    (id,tenant_id,code,description,discount_type,discount_value,minimum_order_amount,starts_at,ends_at,usage_limit,customer_eligibility,per_customer_limit,max_discount,public_offer,minimum_prior_visits,branch_id,weekday_mask,local_start,local_end,title)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
    """,id,tenantId,req.code().toUpperCase(Locale.ROOT),req.description(),
    req.discountType(),req.discountValue(),req.minimumOrderAmount(),
-   Timestamp.from(req.startsAt().toInstant()),Timestamp.from(req.endsAt().toInstant()),req.usageLimit(),Objects.requireNonNullElse(req.customerEligibility(),"ALL"),req.perCustomerLimit(),req.maxDiscount(),Boolean.TRUE.equals(req.publicOffer()),Objects.requireNonNullElse(req.minimumPriorVisits(),1));
+   Timestamp.from(req.startsAt().toInstant()),Timestamp.from(req.endsAt().toInstant()),req.usageLimit(),Objects.requireNonNullElse(req.customerEligibility(),"ALL"),req.perCustomerLimit(),req.maxDiscount(),Boolean.TRUE.equals(req.publicOffer()),Objects.requireNonNullElse(req.minimumPriorVisits(),1),req.branchId(),Objects.requireNonNullElse(req.weekdayMask(),127),req.localStart(),req.localEnd(),req.title());
  }
  public CustomerDirectory customers(UUID tenant,int page,String search){
   // Phone numbers were supplied by guests, not verified identity. Never expose full phone numbers here.
@@ -75,6 +88,9 @@ public class GrowthDao {
   var summary=rows.getFirst();return new CustomerDirectory(rows.stream().map(DirectoryRow::item).filter(Objects::nonNull).toList(),summary.total(),summary.repeat(),summary.value(),page,50,365);
  }
  private record DirectoryRow(long total,long repeat,BigDecimal value,CustomerGroup item){}
+ public void audit(UUID tenant,UUID promotion,UUID actor,String action){
+  jdbc.update("INSERT INTO promotion_audit(tenant_id,promotion_id,actor_id,action) VALUES(?,?,?,?)",tenant,promotion,actor,action);
+ }
  public int setActive(UUID tenantId,UUID promotionId,boolean active){
   return jdbc.update("UPDATE restaurant_promotions SET active=? WHERE id=? AND tenant_id=?",
    active,promotionId,tenantId);

@@ -9,6 +9,8 @@ public interface CheckoutService{
  Detail detail(UUID tenant,UUID branch,UUID visit,Authentication auth);
  Detail change(UUID tenant,UUID branch,UUID visit,boolean begin,Authentication auth);
  Detail guestCheckout(Scope scope,UUID session);
+ Detail guestCheckout(Scope scope,UUID session,Long revision);
+ Detail selectCoupon(Scope scope,UUID session,CouponSelection selection);
  Detail guestCoupon(Scope scope,UUID session,String code);
  Detail beginWithoutCoupon(UUID tenant,UUID branch,UUID visit,Authentication auth);
  Detail beginWithCoupon(UUID tenant,UUID visit,CouponRequest request,Authentication auth);

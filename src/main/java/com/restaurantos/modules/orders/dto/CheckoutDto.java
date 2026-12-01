@@ -7,7 +7,8 @@ public final class CheckoutDto {
  private CheckoutDto(){}
  public record Merchant(@Size(max=150) String upiId,@Size(max=100) String merchantName){}
  public record Bill(UUID visitId,UUID tableId,String tableName,String billNumber,String status,Instant openedAt,
- BigDecimal total,BigDecimal paid,BigDecimal due,int orderCount,int unfinished,String upiId,String merchantName,Instant requestedAt,int disputes){
+ BigDecimal total,BigDecimal paid,BigDecimal due,int orderCount,int unfinished,String upiId,String merchantName,Instant requestedAt,int disputes,long couponRevision,String selectedCoupon){
+ public Bill(UUID visitId,UUID tableId,String tableName,String billNumber,String status,Instant openedAt,BigDecimal total,BigDecimal paid,BigDecimal due,int orderCount,int unfinished,String upiId,String merchantName,Instant requestedAt,int disputes){this(visitId,tableId,tableName,billNumber,status,openedAt,total,paid,due,orderCount,unfinished,upiId,merchantName,requestedAt,disputes,0,null);}
  public Bill(UUID visitId,UUID tableId,String tableName,String billNumber,String status,Instant openedAt,BigDecimal total,BigDecimal paid,BigDecimal due,int orderCount,int unfinished,String upiId,String merchantName,Instant requestedAt){this(visitId,tableId,tableName,billNumber,status,openedAt,total,paid,due,orderCount,unfinished,upiId,merchantName,requestedAt,0);}
  }
  public record Line(String orderNumber,String itemName,int quantity,BigDecimal lineTotal){}
@@ -16,7 +17,7 @@ public final class CheckoutDto {
  public record CouponRequest(@NotNull UUID branchId,@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code){}
  public record Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum,String eligibility,Integer perCustomerLimit,BigDecimal maxDiscount,int minimumPriorVisits){public Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum){this(id,code,type,value,minimum,"ALL",null,null,1);}}
  public record GuestCouponRequest(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code){}
- public record RequestedCoupon(String code,String phone){}
+ public record CouponSelection(@NotNull @PositiveOrZero Long revision,@Pattern(regexp="[A-Z0-9_-]{3,40}") String code){}
  public record CustomerHistory(long paidVisits,boolean newOfferReserved){}
  public record GrossOrder(UUID orderId,BigDecimal amount){}
  public record Dispute(UUID id,String orderNumber,String orderStatus,String status,String reason,String resolution,Instant createdAt){}

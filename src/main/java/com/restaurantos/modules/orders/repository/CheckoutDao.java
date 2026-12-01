@@ -19,7 +19,7 @@ public class CheckoutDao{
  COALESCE(o.total,0) total,COALESCE(o.paid,0) paid,COALESCE(o.count,0) order_count,COALESCE(o.unfinished,0) unfinished,
  CASE WHEN v.status='PAYMENT_PENDING' THEN v.checkout_upi_id WHEN v.status='OPEN' THEN m.upi_id END upi_id,
  CASE WHEN v.status='PAYMENT_PENDING' THEN v.checkout_merchant_name WHEN v.status='OPEN' THEN m.merchant_name END merchant_name,
- v.checkout_requested_at,(SELECT COUNT(*) FROM order_disputes d WHERE d.visit_id=v.id AND d.tenant_id=v.tenant_id AND d.branch_id=v.branch_id AND d.status='OPEN') disputes
+ v.coupon_revision,v.selected_coupon,v.checkout_requested_at,(SELECT COUNT(*) FROM order_disputes d WHERE d.visit_id=v.id AND d.tenant_id=v.tenant_id AND d.branch_id=v.branch_id AND d.status='OPEN') disputes
  """;
  private static final String AGG="""
  LEFT JOIN LATERAL (
@@ -34,7 +34,7 @@ public class CheckoutDao{
  """;
  private Bill map(ResultSet r,int i)throws SQLException{
   var total=r.getBigDecimal("total");var paid=r.getBigDecimal("paid");var requested=r.getTimestamp("checkout_requested_at");
-  return new Bill(r.getObject("id",UUID.class),r.getObject("table_id",UUID.class),r.getString("display_name"),r.getString("bill_number"),r.getString("status"),r.getTimestamp("opened_at").toInstant(),total,paid,total.subtract(paid).max(BigDecimal.ZERO),r.getInt("order_count"),r.getInt("unfinished"),r.getString("upi_id"),r.getString("merchant_name"),requested==null?null:requested.toInstant(),r.getInt("disputes"));
+  return new Bill(r.getObject("id",UUID.class),r.getObject("table_id",UUID.class),r.getString("display_name"),r.getString("bill_number"),r.getString("status"),r.getTimestamp("opened_at").toInstant(),total,paid,total.subtract(paid).max(BigDecimal.ZERO),r.getInt("order_count"),r.getInt("unfinished"),r.getString("upi_id"),r.getString("merchant_name"),requested==null?null:requested.toInstant(),r.getInt("disputes"),r.getLong("coupon_revision"),r.getString("selected_coupon"));
  }
  public Optional<Scope> guest(String qr,UUID order){
   // The random order UUID is the existing private tracking capability. QR or phone alone cannot reveal a bill.
@@ -56,7 +56,7 @@ public class CheckoutDao{
  public Detail detail(Scope s){return new Detail(bill(s),jdbc.query("""
  SELECT o.order_number,i.item_name,i.quantity,i.line_total FROM restaurant_orders o JOIN restaurant_order_items i ON i.tenant_id=o.tenant_id AND i.order_id=o.id
  WHERE o.tenant_id=? AND o.branch_id=? AND o.table_visit_id=? AND o.status<>'CANCELLED' ORDER BY o.created_at,o.id,i.created_at,i.id
- """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s),requestedCoupons(s).stream().map(RequestedCoupon::code).distinct().toList());}
+ """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s),requestedCoupons(s));}
  public Page page(UUID tenant,UUID branch,String filter,String search,int page,int size){
   String where=" WHERE v.tenant_id=? AND v.branch_id=? AND EXISTS(SELECT 1 FROM restaurant_orders o WHERE o.tenant_id=v.tenant_id AND o.branch_id=v.branch_id AND o.table_visit_id=v.id AND o.status<>'CANCELLED')";
   if("pending".equals(filter))where+=" AND v.status IN ('OPEN','PAYMENT_PENDING')";
@@ -74,20 +74,28 @@ public class CheckoutDao{
  }
  public Optional<Coupon> lockCoupon(Scope s,String code){
   return jdbc.query("""
-   SELECT id,code,discount_type,discount_value,minimum_order_amount,customer_eligibility,per_customer_limit,max_discount,minimum_prior_visits FROM restaurant_promotions
-   WHERE tenant_id=? AND code=? AND active AND starts_at<=now() AND ends_at>now()
-   AND (usage_limit IS NULL OR usage_count<usage_limit) FOR UPDATE
-   """,(r,i)->new Coupon(r.getObject(1,UUID.class),r.getString(2),r.getString(3),r.getBigDecimal(4),r.getBigDecimal(5),r.getString(6),r.getObject(7,Integer.class),r.getBigDecimal(8),r.getInt(9)),s.tenant(),code).stream().findFirst();
+   SELECT p.id,code,discount_type,discount_value,minimum_order_amount,customer_eligibility,per_customer_limit,max_discount,minimum_prior_visits
+   """ + com.restaurantos.modules.growth.repository.PromotionAvailability.FROM + " AND p.code=? FOR UPDATE OF p",(r,i)->new Coupon(r.getObject(1,UUID.class),r.getString(2),r.getString(3),r.getBigDecimal(4),r.getBigDecimal(5),r.getString(6),r.getObject(7,Integer.class),r.getBigDecimal(8),r.getInt(9)),s.branch(),s.tenant(),code).stream().findFirst();
  }
- public List<RequestedCoupon> requestedCoupons(Scope s){
-  return jdbc.query("SELECT DISTINCT requested_coupon,customer_phone FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND status<>'CANCELLED' AND requested_coupon IS NOT NULL ORDER BY requested_coupon,customer_phone LIMIT 51",(r,i)->new RequestedCoupon(r.getString(1),r.getString(2)),s.tenant(),s.branch(),s.visit());
+ public UUID selectedSession(Scope s){
+  return jdbc.queryForObject("SELECT coupon_session_id FROM table_visits WHERE tenant_id=? AND branch_id=? AND id=?",UUID.class,s.tenant(),s.branch(),s.visit());
+ }
+ public int selectCoupon(Scope s,UUID session,CouponSelection selection){
+  return jdbc.update("""
+   UPDATE table_visits SET selected_coupon=?,coupon_session_id=?,coupon_revision=coupon_revision+1
+   WHERE tenant_id=? AND branch_id=? AND id=? AND status='OPEN' AND coupon_revision=?
+   """,selection.code(),session,s.tenant(),s.branch(),s.visit(),selection.revision());
+ }
+ public List<String> requestedCoupons(Scope s){
+  return jdbc.query("SELECT DISTINCT requested_coupon FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND status<>'CANCELLED' AND requested_coupon IS NOT NULL ORDER BY requested_coupon LIMIT 51",(r,i)->r.getString(1),s.tenant(),s.branch(),s.visit());
  }
  public String customerPhone(Scope s,String code,UUID session){
   return jdbc.query("""
-   SELECT customer_phone FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND status='SERVED'
+   SELECT CASE WHEN count(DISTINCT customer_phone)=1 THEN min(customer_phone) END
+   FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND status='SERVED'
     AND customer_phone ~ '^[+]91[6-9][0-9]{9}$' AND (CAST(? AS uuid) IS NULL OR dining_session_id=?)
-   ORDER BY CASE WHEN requested_coupon=? THEN 0 ELSE 1 END,created_at,id LIMIT 1
-   """,(r,i)->r.getString(1),s.tenant(),s.branch(),s.visit(),session,session,code).stream().findFirst().orElse(null);
+   AND (CAST(? AS uuid) IS NOT NULL OR requested_coupon=?)
+   """,(r,i)->r.getString(1),s.tenant(),s.branch(),s.visit(),session,session,session,code).getFirst();
  }
  public void lockCustomer(Scope s,String phone){jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",(r,i)->0,s.tenant()+":"+phone);}
  public long customerUses(Scope s,UUID coupon,String phone){
@@ -101,8 +109,16 @@ public class CheckoutDao{
     WHERE r.tenant_id=? AND r.customer_phone=? AND r.visit_id<>? AND r.status='RESERVED' AND p.customer_eligibility='NEW') AS reserved
    """,(r,i)->new CustomerHistory(r.getLong(1),r.getBoolean(2)),s.tenant(),phone,s.visit(),s.tenant(),phone,s.visit());
  }
+ private void consumeAvailableUse(Scope s,Coupon coupon){
+  // Recheck the wall clock after acquiring promotion and customer locks.
+  int changed=jdbc.update("UPDATE restaurant_promotions SET usage_count=usage_count+1 WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 "
+    +com.restaurantos.modules.growth.repository.PromotionAvailability.FROM+" AND p.id=?)",
+    s.tenant(),coupon.id(),s.branch(),s.tenant(),coupon.id());
+  if(changed!=1)throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+      "This coupon is no longer available. Review the bill before continuing.");
+ }
  public void reserveGuest(Scope s,Coupon c,BigDecimal gross,BigDecimal discount,UUID actor,UUID session,String phone){
-  if(jdbc.update("UPDATE restaurant_promotions SET usage_count=usage_count+1 WHERE tenant_id=? AND id=? AND (usage_limit IS NULL OR usage_count<usage_limit)",s.tenant(),c.id())!=1)throw new IllegalStateException("Coupon capacity changed");
+  consumeAvailableUse(s,c);
   jdbc.update("INSERT INTO checkout_promotion_redemptions(tenant_id,branch_id,visit_id,promotion_id,code,subtotal,discount,status,actor_id,guest_session_id,customer_phone) VALUES(?,?,?,?,?,?,?,'RESERVED',?,?,?)",s.tenant(),s.branch(),s.visit(),c.id(),c.code(),gross,discount,actor,session,phone);
  }
  public List<GrossOrder> grossOrders(Scope s){
@@ -112,7 +128,7 @@ public class CheckoutDao{
    """,(r,i)->new GrossOrder(r.getObject(1,UUID.class),r.getBigDecimal(2)),s.tenant(),s.branch(),s.visit());
  }
  public void reserve(Scope s,Coupon c,BigDecimal gross,BigDecimal discount,UUID actor){
-  if(jdbc.update("UPDATE restaurant_promotions SET usage_count=usage_count+1 WHERE tenant_id=? AND id=? AND (usage_limit IS NULL OR usage_count<usage_limit)",s.tenant(),c.id())!=1)throw new IllegalStateException("Coupon capacity changed");
+  consumeAvailableUse(s,c);
   jdbc.update("INSERT INTO checkout_promotion_redemptions(tenant_id,branch_id,visit_id,promotion_id,code,subtotal,discount,status,actor_id) VALUES(?,?,?,?,?,?,?,'RESERVED',?)",s.tenant(),s.branch(),s.visit(),c.id(),c.code(),gross,discount,actor);
  }
  public void discountOrder(Scope s,UUID order,BigDecimal amount){
@@ -131,6 +147,12 @@ public class CheckoutDao{
  INSERT INTO branch_checkout_settings(tenant_id,branch_id,upi_id,merchant_name) VALUES(?,?,?,?)
  ON CONFLICT(tenant_id,branch_id) DO UPDATE SET upi_id=EXCLUDED.upi_id,merchant_name=EXCLUDED.merchant_name,updated_at=NOW()
  """,tenant,branch,m.upiId(),m.merchantName());}
+ public boolean hasPendingReview(Scope s){
+  return Boolean.TRUE.equals(jdbc.queryForObject("""
+   SELECT EXISTS(SELECT 1 FROM order_review_requests WHERE tenant_id=? AND branch_id=? AND visit_id=?
+    AND status='PENDING' AND expires_at>statement_timestamp())
+   """,Boolean.class,s.tenant(),s.branch(),s.visit()));
+ }
  public void begin(Scope s,Bill b){jdbc.update("""
  UPDATE table_visits SET status='PAYMENT_PENDING',checkout_amount=?,checkout_upi_id=?,checkout_merchant_name=?,checkout_requested_at=NOW()
  WHERE tenant_id=? AND branch_id=? AND id=? AND status='OPEN'

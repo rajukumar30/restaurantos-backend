@@ -24,7 +24,7 @@ public class GrowthController {
  public ApiResponse<List<Map<String,Object>>> promotions(@PathVariable UUID tenantId,Authentication auth){
   return ApiResponse.success("Promotions loaded",service.promotions(tenantId,auth));
  }
- @PostMapping("/promotions")
+ @PostMapping({"/promotions","/promotions/scheduled"})
  public ApiResponse<Map<String,Object>> createPromotion(@PathVariable UUID tenantId,
   @Valid @RequestBody PromotionRequest req,Authentication auth){
   return ApiResponse.success("Promotion created",service.createPromotion(tenantId,req,auth));

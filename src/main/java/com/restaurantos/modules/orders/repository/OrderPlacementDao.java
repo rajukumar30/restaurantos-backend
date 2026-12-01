@@ -91,7 +91,7 @@ public class OrderPlacementDao {
    """,orderId,table.tenantId(),table.branchId(),table.tableId(),orderNumber,name,notes,total,phone,visitId,key,requestHash);
  }
  public void requestCoupon(QrTable table,UUID order,String code){
-  if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM restaurant_promotions WHERE tenant_id=? AND code=? AND active AND starts_at<=now() AND ends_at>now() AND (usage_limit IS NULL OR usage_count<usage_limit))",Boolean.class,table.tenantId(),code)))throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"Coupon is unavailable or expired. Remove it to continue ordering.");
+  if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 "+com.restaurantos.modules.growth.repository.PromotionAvailability.FROM+" AND p.code=?)",Boolean.class,table.branchId(),table.tenantId(),code)))throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"Coupon is unavailable or expired. Remove it to continue ordering.");
   jdbc.update("UPDATE restaurant_orders SET requested_coupon=? WHERE tenant_id=? AND branch_id=? AND id=?",code,table.tenantId(),table.branchId(),order);
  }
  public void createOrderItem(UUID tenantId,UUID orderId,ValidatedOrderLine line){

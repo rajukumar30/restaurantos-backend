@@ -14,7 +14,8 @@ public final class GrowthDto {
   @NotNull OffsetDateTime startsAt,@NotNull OffsetDateTime endsAt,
   @Min(1) @Max(1000000) Integer usageLimit,@Pattern(regexp="ALL|NEW|RETURNING") String customerEligibility,
   @Min(1) @Max(10000) Integer perCustomerLimit,@DecimalMin("0.01") @Digits(integer=10,fraction=2) BigDecimal maxDiscount,
-  Boolean publicOffer,@Min(1) @Max(10000) Integer minimumPriorVisits){}
+  Boolean publicOffer,@Min(1) @Max(10000) Integer minimumPriorVisits,java.util.UUID branchId,
+  @Min(1) @Max(127) Integer weekdayMask,java.time.LocalTime localStart,java.time.LocalTime localEnd,@Size(max=100) String title){}
  public record CustomerGroup(String name,String maskedPhone,long orders,long visits,BigDecimal orderValue,Instant lastOrderAt){}
  public record CustomerDirectory(List<CustomerGroup> items,long total,long repeatGroups,BigDecimal orderValue,int page,int size,int lookbackDays){}
  public record PromotionStatusRequest(@NotNull Boolean active){}

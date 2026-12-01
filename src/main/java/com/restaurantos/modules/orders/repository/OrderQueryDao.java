@@ -81,12 +81,11 @@ public class OrderQueryDao {
     rs.getTimestamp("created_at").toInstant()),tenantId,branchId,orderId);
  }
  public Optional<UUID> updateStatusReturningTable(UUID tenantId,UUID branchId,UUID orderId,String status){
+  OrderStatusGuard.lockTable(jdbc,tenantId,branchId,orderId);
   return jdbc.query("""
    UPDATE restaurant_orders SET status=?,updated_at=NOW()
    WHERE tenant_id=? AND branch_id=? AND id=? AND status=?
-   AND NOT EXISTS(SELECT 1 FROM order_disputes d WHERE d.order_id=restaurant_orders.id AND d.status='OPEN')
-   RETURNING table_id
-   """,(rs,row)->rs.getObject(1,UUID.class),status,tenantId,branchId,orderId,switch(status){case "ACCEPTED"->"NEW";case "PREPARING"->"ACCEPTED";case "READY"->"PREPARING";case "SERVED"->"READY";case "CANCELLED"->"NEW";default->"__INVALID__";}).stream().findFirst();
+   """ + OrderStatusGuard.MUTABLE + " RETURNING table_id",(rs,row)->rs.getObject(1,UUID.class),status,tenantId,branchId,orderId,switch(status){case "ACCEPTED"->"NEW";case "PREPARING"->"ACCEPTED";case "READY"->"PREPARING";case "SERVED"->"READY";case "CANCELLED"->"NEW";default->"__INVALID__";}).stream().findFirst();
  }
  public void recordServed(UUID tenantId,UUID branchId,UUID orderId,UUID actorId){
   jdbc.update("""
