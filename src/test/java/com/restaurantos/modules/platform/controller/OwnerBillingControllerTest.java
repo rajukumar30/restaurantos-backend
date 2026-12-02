@@ -37,6 +37,7 @@ class OwnerBillingControllerTest {
         UUID user=UUID.randomUUID(),tenant=UUID.randomUUID();
         when(auth.roleKeys(user,tenant)).thenReturn(List.of("OWNER"));
         when(invoices.list(tenant)).thenReturn(List.of());
+        when(invoices.balance(eq(tenant),any())).thenReturn(new PlatformInvoiceDao.Balance(java.math.BigDecimal.ZERO,java.math.BigDecimal.ZERO,0));
         when(reminders.forTenant(tenant)).thenReturn(List.of());
         var result=controller.overview(tenant,new UsernamePasswordAuthenticationToken(user,null));
         assertEquals(true,result.get("success"));

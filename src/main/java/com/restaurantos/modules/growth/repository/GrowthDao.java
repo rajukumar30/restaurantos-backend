@@ -66,11 +66,12 @@ public class GrowthDao {
   // Phone numbers were supplied by guests, not verified identity. Never expose full phone numbers here.
   var rows=jdbc.query("""
    WITH grouped AS (
-    SELECT customer_phone,count(*) AS orders,count(DISTINCT coalesce(table_visit_id,id)) AS visits,
-     sum(total_amount) AS value,max(created_at) AS last_at,
-     (array_agg(customer_name ORDER BY created_at DESC,id DESC))[1] AS name
-    FROM restaurant_orders
-    WHERE tenant_id=? AND status<>'CANCELLED' AND created_at>=now()-interval '365 days'
+    SELECT customer_phone,count(*) AS orders,count(DISTINCT coalesce(o.table_visit_id,o.id)) AS visits,
+     count(DISTINCT v.id) FILTER(WHERE v.floor_paid_at IS NOT NULL AND v.status IN ('PAID','CLOSED') AND o.status='SERVED') AS paid_visits,
+     sum(o.total_amount) AS value,max(o.created_at) AS last_at,
+     (array_agg(customer_name ORDER BY o.created_at DESC,o.id DESC))[1] AS name
+    FROM restaurant_orders o LEFT JOIN table_visits v ON v.id=o.table_visit_id AND v.tenant_id=o.tenant_id AND v.branch_id=o.branch_id
+    WHERE o.tenant_id=? AND o.status<>'CANCELLED' AND o.created_at>=now()-interval '365 days'
      AND customer_phone ~ '^[+]91[6-9][0-9]{9}$'
     GROUP BY customer_phone
    ), filtered AS (
@@ -78,12 +79,12 @@ public class GrowthDao {
    ), summary AS (
     SELECT count(*) AS total,count(*) FILTER(WHERE visits>1) AS repeat_groups,coalesce(sum(value),0) AS order_value FROM filtered
    ), paged AS (
-    SELECT name,right(customer_phone,4) AS suffix,orders,visits,value,last_at FROM filtered
+    SELECT name,right(customer_phone,4) AS suffix,orders,visits,paid_visits,value,last_at FROM filtered
     ORDER BY last_at DESC,customer_phone LIMIT 50 OFFSET ?
    )
    SELECT summary.*,paged.* FROM summary LEFT JOIN paged ON true ORDER BY last_at DESC NULLS LAST
    """,(r,i)->new DirectoryRow(r.getLong("total"),r.getLong("repeat_groups"),r.getBigDecimal("order_value"),
-    r.getString("suffix")==null?null:new CustomerGroup(r.getString("name"),"+91 ••••••"+r.getString("suffix"),r.getLong("orders"),r.getLong("visits"),r.getBigDecimal("value"),r.getTimestamp("last_at").toInstant())),tenant,search,search,page*50);
+    r.getString("suffix")==null?null:new CustomerGroup(r.getString("name"),"+91 ••••••"+r.getString("suffix"),r.getLong("orders"),r.getLong("visits"),r.getLong("paid_visits"),r.getBigDecimal("value"),r.getTimestamp("last_at").toInstant())),tenant,search,search,page*50);
   if(rows.isEmpty())return new CustomerDirectory(List.of(),0,0,BigDecimal.ZERO,page,50,365);
   var summary=rows.getFirst();return new CustomerDirectory(rows.stream().map(DirectoryRow::item).filter(Objects::nonNull).toList(),summary.total(),summary.repeat(),summary.value(),page,50,365);
  }

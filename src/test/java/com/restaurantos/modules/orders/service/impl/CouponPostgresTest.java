@@ -94,7 +94,7 @@ class CouponPostgresTest {
  @Test void concurrentFinalContactUse() throws Exception {offer("LIMIT",null,1,"ALL");race("LIMIT","LIMIT");}
  @Test void competingFirstVisitOffers() throws Exception {offer("ONE",null,null,"NEW");offer("TWO",null,null,"NEW");race("ONE","TWO");}
 
- @Test void reservationRollbackReopenAndSettlement(){
+ @Test void reservationRollbackReopenAndSettlement() throws Exception {
   offer("BILL",1,null,"ALL");var visit=visit("BILL");
   tx.executeWithoutResult(status->{apply(visit,"BILL");status.setRollbackOnly();});
   assertEquals("OPEN",jdbc.queryForObject("SELECT status FROM table_visits WHERE id=?",String.class,visit));
@@ -106,6 +106,18 @@ class CouponPostgresTest {
   var payment=new Confirm(branch,UUID.randomUUID(),new BigDecimal("89.99"),"CASH",null);
   for(int retry=0;retry<2;retry++)
    assertEquals("PAID",tx.execute(status->checkout.confirm(tenant,visit,payment,auth)).bill().status());
+  var receipt=new com.restaurantos.modules.orders.repository.BillReceiptDao(jdbc);
+  assertTrue(receipt.hasConfirmedPayment(tenant,visit));
+  byte[] pdf=new BillReceiptRenderer().render("fixture","table",receipt.items(visit),receipt.total(visit));
+  try(var document=org.apache.pdfbox.Loader.loadPDF(pdf)){
+   String printed=new org.apache.pdfbox.text.PDFTextStripper().getText(document);
+   assertTrue(printed.contains("Coupon BILL - INR 10.00"));
+   assertTrue(printed.contains("TOTAL PAID: INR 89.99"));
+  }
+  var directory=new GrowthDao(jdbc).customers(tenant,0,"").items();
+  assertEquals(1,directory.size());
+  assertEquals(1,directory.getFirst().paidVisits());
+  assertFalse(directory.getFirst().maskedPhone().contains("9000000001"));
   var summary=new GrowthDao(jdbc).promotions(tenant).getFirst();
   assertEquals(1L,summary.get("redeemed"));assertEquals(1L,summary.get("released"));
   assertEquals(0L,summary.get("reserved"));assertEquals(new BigDecimal("10.00"),summary.get("spend"));
@@ -133,6 +145,21 @@ class CouponPostgresTest {
    """,visit);
   assertThrows(ResponseStatusException.class,()->apply(visit,"CONTACT"));
   assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM checkout_promotion_redemptions WHERE visit_id=?",Integer.class,visit));
+ }
+ @Test void invoiceTotalsIncludeUnpaidHistoryBeyondTheDisplayLimit(){
+  UUID plan=UUID.randomUUID(),subscription=UUID.randomUUID();
+  jdbc.update("INSERT INTO platform_subscription_plans(id,name,monthly_price_paise,annual_price_paise) VALUES(?,?,1000,10000)",plan,plan.toString());
+  jdbc.update("INSERT INTO platform_restaurant_subscriptions(id,tenant_id,plan_id,billing_cycle,starts_on) VALUES(?,?,?,'MONTHLY',current_date-250)",subscription,tenant,plan);
+  jdbc.update("""
+   INSERT INTO platform_subscription_invoices(tenant_id,subscription_id,period_start,period_end,due_on,amount_paise)
+   SELECT ?,?,current_date-d,current_date-d,current_date-d,1200 FROM generate_series(0,200) d
+   """,tenant,subscription);
+  var invoices=new com.restaurantos.modules.platform.repository.PlatformInvoiceDao(jdbc);
+  assertEquals(200,invoices.list(tenant).size());
+  var balance=invoices.balance(tenant,java.time.LocalDate.now(java.time.ZoneOffset.UTC));
+  assertEquals(new BigDecimal("241200"),balance.unpaid());
+  assertEquals(new BigDecimal("240000"),balance.overdue());
+  assertEquals(1,balance.dueSoon());
  }
  @Test void branchScopeAndClockBoundaries(){
   offer("LUNCH",null,null,"ALL");var offers=new GuestOffersDao(jdbc);

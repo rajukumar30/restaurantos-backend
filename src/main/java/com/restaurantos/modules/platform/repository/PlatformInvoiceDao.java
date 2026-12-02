@@ -25,6 +25,17 @@ public class PlatformInvoiceDao {
             """, tenantId == null ? null : tenantId.toString(),tenantId == null ? null : tenantId.toString());
     }
 
+    public record Balance(java.math.BigDecimal unpaid,java.math.BigDecimal overdue,long dueSoon){}
+    public Balance balance(UUID tenantId,LocalDate today){
+        return jdbc.queryForObject("""
+            SELECT coalesce(sum(amount_paise),0),
+                   coalesce(sum(amount_paise) FILTER(WHERE due_on < ?),0),
+                   count(*) FILTER(WHERE due_on BETWEEN ? AND ?)
+            FROM platform_subscription_invoices WHERE tenant_id=? AND status='UNPAID'
+            """,(row,n)->new Balance(row.getBigDecimal(1),row.getBigDecimal(2),row.getLong(3)),
+            today,today,today.plusDays(7),tenantId);
+    }
+
     public List<Map<String,Object>> dueCandidates(LocalDate today) {
         return jdbc.queryForList("""
             SELECT s.id, s.starts_on AS "startsOn", s.billing_cycle AS "billingCycle"
