@@ -38,7 +38,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers("/ws/realtime", "/actuator/health", "/actuator/info", "/api/v1/health", "/api/v1/auth/login", "/api/v1/public/onboarding/plans", "/api/v1/public/onboarding/applications", "/api/v1/public/onboarding/register", "/api/v1/public/onboarding/invitation", "/api/v1/public/qr/**", "/api/v1/public/receipts/**", "/api/v1/public/restaurants/**", "/api/v1/public/guest-website/images/**", "/api/v1/public/menu/images/**").permitAll()
+                        .requestMatchers("/ws/realtime", "/actuator/health", "/actuator/info", "/api/v1/health", "/api/v1/auth/login", "/api/v1/public/onboarding/plans", "/api/v1/public/onboarding/applications", "/api/v1/public/onboarding/register", "/api/v1/public/onboarding/invitation", "/api/v1/public/qr/**", "/api/v1/public/pickup/**", "/api/v1/public/receipts/**", "/api/v1/public/restaurants/**", "/api/v1/public/guest-website/images/**", "/api/v1/public/menu/images/**").permitAll()
                         .requestMatchers("/api/v1/platform/**").hasAuthority("PLATFORM_ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class).build();
@@ -50,7 +50,7 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(Arrays.stream(allowedOrigins.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Idempotency-Key", "X-Dining-Session"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "Idempotency-Key", "X-Dining-Session", "X-Pickup-Token"));
         configuration.setExposedHeaders(List.of("Location"));
         configuration.setAllowCredentials(false);
         configuration.setMaxAge(3600L);

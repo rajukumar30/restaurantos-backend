@@ -26,7 +26,7 @@ public class OrderSecurityDao{
  SELECT t.tenant_id,t.branch_id,t.id,v.id FROM restaurant_tables t JOIN tenants n ON n.id=t.tenant_id JOIN branches b ON b.id=t.branch_id AND b.tenant_id=t.tenant_id
  LEFT JOIN table_visits v ON v.table_id=t.id AND v.tenant_id=t.tenant_id AND v.branch_id=t.branch_id AND v.status='OPEN'
  AND (v.floor_guest_count IS NOT NULL OR EXISTS (SELECT 1 FROM floor_events e WHERE e.visit_id=v.id AND e.tenant_id=v.tenant_id AND e.branch_id=v.branch_id AND e.table_id=v.table_id AND e.action='SEAT'))
- WHERE t.qr_token=? AND t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE'
+ WHERE t.qr_token=? AND t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE' AND n.service_type='TABLE_SERVICE'
  """,(r,i)->new Scope(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getObject(4,UUID.class)),qr).stream().findFirst();}
  public int unverifiedSessions(UUID visit){return jdbc.queryForObject("SELECT COUNT(*) FROM dining_sessions WHERE visit_id=? AND NOT verified AND revoked_at IS NULL AND expires_at>NOW()",Integer.class,visit);}
  public void join(UUID id,UUID visit,String hash,Instant expiry){jdbc.update("INSERT INTO dining_sessions(id,visit_id,token_hash,expires_at,verified) VALUES(?,?,?,?,FALSE)",id,visit,hash,Timestamp.from(expiry));}

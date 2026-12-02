@@ -1,0 +1,227 @@
+package com.restaurantos.modules.pickup;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.restaurantos.modules.pickup.PickupDto.*;
+import com.restaurantos.modules.platform.TenantFeatureAccess;
+import com.restaurantos.modules.staff.TenantAccessService;
+import com.restaurantos.modules.tables.dto.PublicRestaurantDto.RestaurantMenu;
+import com.restaurantos.modules.tables.dto.PublicRestaurantDto.MenuItem;
+import com.restaurantos.modules.tables.service.PublicRestaurantMenuService;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class PickupService {
+    private record Line(Choice choice, MenuItem item, long unitPrice) {}
+    private final PickupDao dao;
+    private final PickupGateway gateway;
+    private final PublicRestaurantMenuService menus;
+    private final TenantAccessService access;
+    private final TenantFeatureAccess features;
+    private final ObjectMapper json;
+
+    PickupService(PickupDao dao, PickupGateway gateway, PublicRestaurantMenuService menus,
+                  TenantAccessService access, TenantFeatureAccess features, ObjectMapper json) {
+        this.dao = dao;
+        this.gateway = gateway;
+        this.menus = menus;
+        this.access = access;
+        this.features = features;
+        this.json = json;
+    }
+
+    RestaurantMenu menu(UUID branch) {
+        var settings = openBranch(branch, false);
+        return menus.getMenu(settings.slug(), branch);
+    }
+
+    @Transactional
+    public Checkout checkout(UUID branch, String token, CheckoutRequest request) {
+        String tokenHash = tokenHash(token);
+        Set<UUID> unique = new HashSet<>();
+        if (!request.items().stream().allMatch(item -> unique.add(item.itemId()))) {
+            throw error(HttpStatus.BAD_REQUEST, "An item appeared twice in the cart.");
+        }
+        String cartHash = hash(request.items().stream().sorted(Comparator.comparing(Choice::itemId))
+                .map(choice -> choice.itemId() + ":" + choice.quantity()).collect(Collectors.joining(",")));
+        var merchant = gateway.merchant(branch);
+        var existing = dao.checkout(tokenHash, true);
+        if (existing != null) return checkoutResponse(existing, branch, cartHash, merchant);
+        var settings = openBranch(branch, true);
+        Map<UUID, MenuItem> available = menus.getMenu(settings.slug(), branch).categories().stream()
+                .flatMap(category -> category.items().stream()).filter(MenuItem::available)
+                .collect(Collectors.toMap(MenuItem::id, Function.identity()));
+        List<Line> lines = request.items().stream().map(choice -> {
+            var item = available.get(choice.itemId());
+            if (item == null) throw error(HttpStatus.CONFLICT, "An item is sold out or has been removed. Refresh the menu.");
+            return new Line(choice, item, item.price().movePointRight(2).longValueExact());
+        }).toList();
+        long amount = lines.stream().mapToLong(line -> line.unitPrice() * line.choice().quantity()).sum();
+        UUID id = UUID.randomUUID();
+        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount)) {
+            return checkoutResponse(dao.checkout(tokenHash, true), branch, cartHash, merchant);
+        }
+        lines.forEach(line -> dao.insertItem(id, line.item().id(), line.item().name(),
+                line.choice().quantity(), line.unitPrice(), line.item().prepTimeMinutes()));
+        String gatewayOrder = gateway.createOrder(merchant, id, amount);
+        dao.attachGateway(id, gatewayOrder);
+        return new Checkout(merchant.keyId(), gatewayOrder, amount, false);
+    }
+
+    private Checkout checkoutResponse(PickupDao.CheckoutRow row, UUID branch, String cartHash,
+                                      PickupGateway.Merchant merchant) {
+        if (!row.branchId().equals(branch) || !row.cartHash().equals(cartHash)) {
+            throw error(HttpStatus.CONFLICT, "This checkout belongs to a different cart.");
+        }
+        if (row.paid()) return new Checkout(null, null, row.amount(), true);
+        openBranch(branch, true);
+        if (merchant == null || !row.merchantKey().equals(merchant.keyId())) {
+            throw error(HttpStatus.CONFLICT, "Payment settings changed. Contact the restaurant about this checkout.");
+        }
+        return new Checkout(merchant.keyId(), row.gatewayOrder(), row.amount(), false);
+    }
+
+    void webhook(UUID branch, byte[] raw, String signature) {
+        var merchant = gateway.merchant(branch);
+        if (merchant == null || !gateway.validWebhook(merchant, raw, signature)) {
+            throw error(HttpStatus.UNAUTHORIZED, "Invalid payment notification.");
+        }
+        try {
+            var event = json.readTree(raw);
+            if (!"payment.captured".equals(event.path("event").asText())) return;
+            recordCaptured(branch, merchant, event.path("payload").path("payment").path("entity"));
+        } catch (IOException invalid) {
+            throw error(HttpStatus.BAD_REQUEST, "Invalid payment notification.");
+        }
+    }
+
+    Order verify(UUID branch, String token, String paymentId) {
+        String tokenHash = tokenHash(token);
+        var checkout = dao.checkout(tokenHash, false);
+        if (checkout == null || !checkout.branchId().equals(branch)) {
+            throw error(HttpStatus.NOT_FOUND, "Pickup checkout not found.");
+        }
+        if (checkout.paid()) return track(branch, token);
+        if (!paymentId.matches("pay_[A-Za-z0-9]{1,64}")) {
+            throw error(HttpStatus.BAD_REQUEST, "Invalid payment reference.");
+        }
+        var merchant = gateway.merchant(branch);
+        if (merchant != null && checkout.merchantKey().equals(merchant.keyId())) {
+            var payment = gateway.payment(merchant, paymentId);
+            if (payment != null && paymentId.equals(payment.path("id").asText())
+                    && Objects.equals(checkout.gatewayOrder(), payment.path("order_id").asText())) {
+                recordCaptured(branch, merchant, payment);
+            }
+        }
+        return track(branch, token);
+    }
+
+    private void recordCaptured(UUID branch, PickupGateway.Merchant merchant, JsonNode payment) {
+        String order = payment.path("order_id").asText();
+        String id = payment.path("id").asText();
+        long amount = payment.path("amount").asLong(-1);
+        if ("captured".equals(payment.path("status").asText()) && "INR".equals(payment.path("currency").asText())
+                && amount > 0 && order.matches("order_[A-Za-z0-9]+") && id.matches("pay_[A-Za-z0-9]+")) {
+            dao.capture(branch, merchant.keyId(), order, id, amount);
+        }
+    }
+
+    Order track(UUID branch, String token) {
+        var order = dao.tracking(branch, tokenHash(token));
+        if (order == null) throw error(HttpStatus.NOT_FOUND, "Pickup checkout not found.");
+        return order;
+    }
+
+    List<String> board(UUID branch) {
+        requireSelfService(branch);
+        return dao.readyNumbers(branch);
+    }
+
+    Settings settings(UUID tenant, UUID branch, Authentication auth) {
+        access.requirePermission(auth, tenant, branch, "branch:manage");
+        var configuration = branch(branch, false);
+        if (!configuration.tenantId().equals(tenant) || !configuration.selfService()) throw error(HttpStatus.NOT_FOUND, "Branch not found.");
+        return new Settings(configuration.enabled(), gateway.merchant(branch) != null);
+    }
+
+    @Transactional
+    public Settings configure(UUID tenant, UUID branch, boolean enabled, Authentication auth) {
+        branch(branch, true);
+        var current = settings(tenant, branch, auth);
+        if (enabled) {
+            features.require(tenant, "GUEST_ORDERING");
+            if (!current.paymentsConfigured()) throw error(HttpStatus.CONFLICT, "Payment setup is required for this branch.");
+        }
+        dao.enable(tenant, branch, enabled);
+        return new Settings(enabled, current.paymentsConfigured());
+    }
+
+    List<Order> queue(UUID tenant, UUID branch, Authentication auth) {
+        access.requirePermission(auth, tenant, branch, "kitchen:operate");
+        access.requireBranchInTenant(tenant, branch);
+        requireSelfService(branch);
+        return dao.queue(tenant, branch);
+    }
+
+    void advance(UUID tenant, UUID branch, UUID item, String next, Authentication auth) {
+        access.requirePermission(auth, tenant, branch, "kitchen:operate");
+        access.requireBranchInTenant(tenant, branch);
+        requireSelfService(branch);
+        String expected = switch (next) {
+            case "READY" -> "PREPARING";
+            case "COLLECTED" -> "READY";
+            default -> throw error(HttpStatus.BAD_REQUEST, "Invalid pickup status.");
+        };
+        if (!dao.advance(tenant, branch, item, expected, next)) {
+            throw error(HttpStatus.CONFLICT, "This item changed. Refresh the pickup queue.");
+        }
+    }
+
+    private void requireSelfService(UUID branch) {
+        if (!branch(branch, false).selfService()) throw error(HttpStatus.NOT_FOUND, "Self-service is unavailable at this restaurant.");
+    }
+
+    private PickupDao.Branch openBranch(UUID branch, boolean lock) {
+        var settings = branch(branch, lock);
+        if (!settings.selfService() || !settings.enabled() || gateway.merchant(branch) == null) {
+            throw error(HttpStatus.NOT_FOUND, "QR pickup is unavailable at this branch.");
+        }
+        features.require(settings.tenantId(), "GUEST_ORDERING");
+        return settings;
+    }
+
+    private PickupDao.Branch branch(UUID branch, boolean lock) {
+        var settings = dao.branch(branch, lock);
+        if (settings == null) throw error(HttpStatus.NOT_FOUND, "Branch not found.");
+        return settings;
+    }
+
+    private static String tokenHash(String token) {
+        if (token == null || !token.matches("[0-9a-f]{64}")) throw error(HttpStatus.BAD_REQUEST, "Invalid pickup session.");
+        return hash(token);
+    }
+
+    private static String hash(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static ResponseStatusException error(HttpStatus status, String reason) {
+        return new ResponseStatusException(status, reason);
+    }
+}

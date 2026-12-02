@@ -1,0 +1,18 @@
+package com.restaurantos.modules.pickup;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+public final class PickupDto {
+    private PickupDto() {}
+
+    public record Choice(@NotNull UUID itemId, @Min(1) @Max(20) int quantity) {}
+    public record CheckoutRequest(@NotEmpty @Size(max = 30) List<@NotNull @Valid Choice> items) {}
+    public record Item(UUID id, String name, int quantity, long unitPricePaise, int prepMinutes, String status) {}
+    public record Order(UUID id, String pickupNumber, long amountPaise, Instant paidAt, List<Item> items) {}
+    public record Checkout(String keyId, String gatewayOrderId, long amountPaise, boolean paid) {}
+    public record Settings(boolean enabled, boolean paymentsConfigured) {}
+}

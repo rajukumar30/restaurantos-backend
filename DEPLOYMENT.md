@@ -68,3 +68,11 @@ docker run --rm -p 8080:8080 \
   -e CORS_ALLOWED_ORIGINS='http://localhost:3000' \
   restaurantos-backend
 ```
+
+## Counter pickup payments
+
+Existing restaurants default to Table Service. In Super Admin, select Self-Service Dine-In during onboarding or under **Service workflows** for an existing restaurant. The selection applies to every branch. Changes are blocked while table visits or self-service orders are unfinished, including pending self-service payments. Ordering starts paused at each self-service branch. Configure Razorpay credentials per branch in the backend’s secret environment variable `ORVILO_PICKUP_MERCHANTS`. Use test credentials for staging. The value is a JSON object keyed by branch UUID, with `keyId`, `keySecret`, and `webhookSecret` for each branch. A branch must be configured with its own merchant account or the merchant account used for that restaurant’s settlements.
+
+Enable automatic payment capture and subscribe the merchant webhook to `payment.captured` at `https://<backend>/api/v1/public/pickup/<branch-uuid>/webhook`. When multiple branches use the same merchant account, register each branch endpoint with its configured signing secret. The API matches each captured payment to its checkout branch, merchant, gateway order, currency, and amount.
+
+From **Owner → Self-service setup**, select the branch, start branch ordering, and download the QR code. Staff use **Pickup orders** to mark items ready and collected. The pickup display shows numbers with ready items and omits order details. Keep the original credentials and webhook working until existing checkouts have been reconciled before rotating a merchant account.

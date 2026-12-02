@@ -1,0 +1,82 @@
+package com.restaurantos.modules.pickup;
+
+import com.restaurantos.common.api.ApiResponse;
+import com.restaurantos.modules.pickup.PickupDto.*;
+import com.restaurantos.modules.tables.dto.PublicRestaurantDto.RestaurantMenu;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1")
+public class PickupController {
+    private final PickupService service;
+    private final PickupRequestLimiter limit;
+    PickupController(PickupService service, PickupRequestLimiter limit) {
+        this.service = service;
+        this.limit = limit;
+    }
+
+    @GetMapping("/public/pickup/{branch}/menu")
+    ApiResponse<RestaurantMenu> menu(@PathVariable UUID branch) {
+        return ApiResponse.success("Pickup menu", service.menu(branch));
+    }
+
+    @PostMapping("/public/pickup/{branch}/checkout")
+    ApiResponse<Checkout> checkout(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
+                                   @Valid @RequestBody CheckoutRequest request, HttpServletRequest http) {
+        limit.check(http.getRemoteAddr());
+        return ApiResponse.success("Pickup checkout", service.checkout(branch, token, request));
+    }
+
+    @PostMapping("/public/pickup/{branch}/verify")
+    ApiResponse<Order> verify(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
+                              @RequestParam String paymentId, HttpServletRequest http) {
+        limit.check(http.getRemoteAddr());
+        return ApiResponse.success("Pickup payment status", service.verify(branch, token, paymentId));
+    }
+
+    @GetMapping("/public/pickup/{branch}/tracking")
+    ApiResponse<Order> tracking(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token) {
+        return ApiResponse.success("Pickup details", service.track(branch, token));
+    }
+
+    @GetMapping("/public/pickup/{branch}/board")
+    ApiResponse<List<String>> board(@PathVariable UUID branch) {
+        return ApiResponse.success("Ready pickup numbers", service.board(branch));
+    }
+
+    @PostMapping("/public/pickup/{branch}/webhook")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void webhook(@PathVariable UUID branch, @RequestBody byte[] body,
+                 @RequestHeader("X-Razorpay-Signature") String signature) {
+        service.webhook(branch, body, signature);
+    }
+
+    @GetMapping("/tenants/{tenant}/branches/{branch}/pickup/settings")
+    ApiResponse<Settings> settings(@PathVariable UUID tenant, @PathVariable UUID branch, Authentication auth) {
+        return ApiResponse.success("Pickup settings", service.settings(tenant, branch, auth));
+    }
+
+    @PutMapping("/tenants/{tenant}/branches/{branch}/pickup/settings")
+    ApiResponse<Settings> configure(@PathVariable UUID tenant, @PathVariable UUID branch,
+                                    @RequestParam boolean enabled, Authentication auth) {
+        return ApiResponse.success("Pickup settings", service.configure(tenant, branch, enabled, auth));
+    }
+
+    @GetMapping("/tenants/{tenant}/branches/{branch}/pickup/queue")
+    ApiResponse<List<Order>> queue(@PathVariable UUID tenant, @PathVariable UUID branch, Authentication auth) {
+        return ApiResponse.success("Pickup queue", service.queue(tenant, branch, auth));
+    }
+
+    @PatchMapping("/tenants/{tenant}/branches/{branch}/pickup/items/{item}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void advance(@PathVariable UUID tenant, @PathVariable UUID branch, @PathVariable UUID item,
+                 @RequestParam String status, Authentication auth) {
+        service.advance(tenant, branch, item, status, auth);
+    }
+}

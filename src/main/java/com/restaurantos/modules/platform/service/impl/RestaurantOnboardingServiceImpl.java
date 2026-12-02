@@ -3,6 +3,7 @@ package com.restaurantos.modules.platform.service.impl;
 import com.restaurantos.modules.platform.dto.RestaurantOnboardingDto.*;
 import com.restaurantos.modules.platform.repository.RestaurantOnboardingDao;
 import com.restaurantos.modules.platform.service.RestaurantOnboardingService;
+import com.restaurantos.modules.service.RestaurantServiceType;
 import org.springframework.http.HttpStatus;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -40,6 +41,9 @@ public class RestaurantOnboardingServiceImpl implements RestaurantOnboardingServ
         String address = req.addressJson() == null || req.addressJson().isBlank() ? "{}" : req.addressJson();
         try {
             dao.insertTenant(tenantId, req.restaurantName().trim(), slug, subdomain);
+            if (req.serviceType() == RestaurantServiceType.SELF_SERVICE_DINE_IN) {
+                dao.setServiceType(tenantId, req.serviceType());
+            }
             dao.insertBranch(branchId, tenantId, req.branchName().trim(), address, req.branchPhone());
             dao.insertOwner(userId, req.ownerName().trim(), req.ownerEmail().trim().toLowerCase(Locale.ROOT),
                 req.ownerPhone(), encoder.encode(req.ownerPassword()));
@@ -53,7 +57,7 @@ public class RestaurantOnboardingServiceImpl implements RestaurantOnboardingServ
         dao.grantAllPermissions(roleId);
         dao.assignOwnerRole(tenantId, tenantUserId, roleId);
         return new RestaurantCreated(tenantId, branchId, userId, slug, subdomain,
-            "/r/" + slug + "/menu", "ACTIVE");
+            req.serviceType() == RestaurantServiceType.SELF_SERVICE_DINE_IN ? "/pickup/" + branchId : "/r/" + slug + "/menu", "ACTIVE");
     }
 
     private String slugify(String value) {

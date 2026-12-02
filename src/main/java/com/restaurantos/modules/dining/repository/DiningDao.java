@@ -11,7 +11,7 @@ public class DiningDao{
  private final JdbcTemplate jdbc;public DiningDao(JdbcTemplate jdbc){this.jdbc=jdbc;}
  private static final String TABLES="""
  FROM restaurant_tables t JOIN tenants n ON n.id=t.tenant_id JOIN branches b ON b.id=t.branch_id AND b.tenant_id=t.tenant_id
- WHERE t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE'
+ WHERE t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE' AND n.service_type='TABLE_SERVICE'
  """;
  public boolean lockQr(String qr){return !jdbc.query("SELECT t.id "+TABLES+" AND t.qr_token=? FOR UPDATE OF t",(r,i)->r.getObject(1,UUID.class),qr).isEmpty();}
  public boolean lockTable(UUID tenant,UUID branch,UUID table){return !jdbc.query("SELECT t.id "+TABLES+" AND t.tenant_id=? AND t.branch_id=? AND t.id=? FOR UPDATE OF t",(r,i)->r.getObject(1,UUID.class),tenant,branch,table).isEmpty();}
@@ -20,7 +20,7 @@ public class DiningDao{
   SELECT v.tenant_id,v.branch_id,v.table_id,v.id,v.status,v.dining_code_hash,v.dining_code_expires_at,v.dining_code_failures
   FROM table_visits v JOIN restaurant_tables t ON t.id=v.table_id AND t.tenant_id=v.tenant_id AND t.branch_id=v.branch_id
   JOIN tenants n ON n.id=v.tenant_id JOIN branches b ON b.id=v.branch_id AND b.tenant_id=v.tenant_id
-  WHERE t.qr_token=? AND t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE' AND v.status='OPEN'
+  WHERE t.qr_token=? AND t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE' AND n.service_type='TABLE_SERVICE' AND v.status='OPEN'
   """,(r,i)->new Active(new Scope(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getObject(4,UUID.class)),r.getString(5),r.getString(6),r.getTimestamp(7)==null?null:r.getTimestamp(7).toInstant(),r.getInt(8)),qr).stream().findFirst();
  }
  public boolean issue(Scope s,String hash,Instant expiry){
@@ -41,7 +41,7 @@ public class DiningDao{
    JOIN restaurant_tables t ON t.id=v.table_id AND t.tenant_id=v.tenant_id AND t.branch_id=v.branch_id
    JOIN tenants n ON n.id=v.tenant_id JOIN branches b ON b.id=v.branch_id AND b.tenant_id=v.tenant_id
    WHERE t.qr_token=? AND s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>NOW()
-   AND t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE' AND v.status IN ('OPEN','PAYMENT_PENDING','PAID')
+   AND t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE' AND n.service_type='TABLE_SERVICE' AND v.status IN ('OPEN','PAYMENT_PENDING','PAID')
    """,(r,i)->new Visit(new Scope(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getObject(4,UUID.class)),r.getObject(5,UUID.class),r.getString(6),r.getBoolean(7)),qr,hash).stream().findFirst();
  }
  public boolean hasOrder(Visit v,UUID order){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND id=?)",Boolean.class,v.scope().tenant(),v.scope().branch(),v.scope().visit(),order));}

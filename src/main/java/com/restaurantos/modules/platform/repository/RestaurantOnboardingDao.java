@@ -24,6 +24,10 @@ public class RestaurantOnboardingDao {
     public void insertTenant(UUID tenantId, String name, String slug, String subdomain) {
         jdbc.update("INSERT INTO tenants (id,name,slug,subdomain) VALUES (?,?,?,?)", tenantId, name, slug, subdomain);
     }
+    public void setServiceType(UUID tenantId, com.restaurantos.modules.service.RestaurantServiceType type) {
+        jdbc.update("UPDATE tenants SET service_type=? WHERE id=?", type.name(), tenantId);
+    }
+
     public void insertBranch(UUID branchId, UUID tenantId, String name, String address, String phone) {
         jdbc.update("INSERT INTO branches (id,tenant_id,name,branch_code,address,phone) VALUES (?,?,?,'MAIN',CAST(? AS jsonb),?)",
             branchId, tenantId, name, address, phone);

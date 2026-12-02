@@ -24,7 +24,7 @@ public class PublicQrMenuDao {
                 JOIN tenants t ON t.id = rt.tenant_id
                 LEFT JOIN restaurant_guest_branding gb ON gb.tenant_id = rt.tenant_id
                 WHERE rt.qr_token = ? AND rt.is_active = TRUE
-                  AND b.status = 'ACTIVE' AND t.status = 'ACTIVE'
+                  AND b.status = 'ACTIVE' AND t.status = 'ACTIVE' AND t.service_type='TABLE_SERVICE'
                 """.formatted(BrandingDao.COLUMNS), (rs, row) -> {
                 BrandingSettings branding=BrandingDao.read(rs,mapper,rs.getString("restaurant_name"));
                 return new ResolvedTable(rs.getObject("tenant_id",UUID.class),new PublicMenu(

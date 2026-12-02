@@ -14,7 +14,7 @@ public class OrderPlacementDao {
    FROM restaurant_tables rt
    JOIN branches b ON b.id=rt.branch_id AND b.tenant_id=rt.tenant_id
    JOIN tenants t ON t.id=rt.tenant_id
-   WHERE rt.qr_token=? AND rt.is_active=TRUE AND b.status='ACTIVE' AND t.status='ACTIVE'
+   WHERE rt.qr_token=? AND rt.is_active=TRUE AND b.status='ACTIVE' AND t.status='ACTIVE' AND t.service_type='TABLE_SERVICE'
    """,(rs,row)->new QrTable(rs.getObject("table_id",UUID.class),rs.getObject("tenant_id",UUID.class),
     rs.getObject("branch_id",UUID.class),rs.getString("display_name")),qrToken);
  }
