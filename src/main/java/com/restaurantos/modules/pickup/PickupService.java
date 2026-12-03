@@ -57,7 +57,8 @@ public class PickupService {
                 .map(choice -> choice.itemId() + ":" + choice.quantity()).collect(Collectors.joining(",")));
         var merchant = gateway.merchant(branch);
         var existing = dao.checkout(tokenHash, true);
-        if (existing != null) return checkoutResponse(existing, branch, cartHash, merchant);
+        if (existing != null) return checkoutResponse(existing, branch, cartHash, merchant, request);
+        var contact = requireContact(request);
         var settings = openBranch(branch, true);
         Map<UUID, MenuItem> available = menus.getMenu(settings.slug(), branch).categories().stream()
                 .flatMap(category -> category.items().stream()).filter(MenuItem::available)
@@ -69,8 +70,8 @@ public class PickupService {
         }).toList();
         long amount = lines.stream().mapToLong(line -> line.unitPrice() * line.choice().quantity()).sum();
         UUID id = UUID.randomUUID();
-        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount)) {
-            return checkoutResponse(dao.checkout(tokenHash, true), branch, cartHash, merchant);
+        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount, contact)) {
+            return checkoutResponse(dao.checkout(tokenHash, true), branch, cartHash, merchant, request);
         }
         lines.forEach(line -> dao.insertItem(id, line.item().id(), line.item().name(),
                 line.choice().quantity(), line.unitPrice(), line.item().prepTimeMinutes()));
@@ -80,7 +81,7 @@ public class PickupService {
     }
 
     private Checkout checkoutResponse(PickupDao.CheckoutRow row, UUID branch, String cartHash,
-                                      PickupGateway.Merchant merchant) {
+                                      PickupGateway.Merchant merchant, CheckoutRequest request) {
         if (!row.branchId().equals(branch) || !row.cartHash().equals(cartHash)) {
             throw error(HttpStatus.CONFLICT, "This checkout belongs to a different cart.");
         }
@@ -89,7 +90,16 @@ public class PickupService {
         if (merchant == null || !row.merchantKey().equals(merchant.keyId())) {
             throw error(HttpStatus.CONFLICT, "Payment settings changed. Contact the restaurant about this checkout.");
         }
+        dao.updateContact(row.id(), requireContact(request));
         return new Checkout(merchant.keyId(), row.gatewayOrder(), row.amount(), false);
+    }
+
+    private static Contact requireContact(CheckoutRequest request) {
+        if (request.guestName() == null || request.guestName().isBlank()
+                || request.guestPhone() == null || !request.guestPhone().matches("\\+91[6-9][0-9]{9}")) {
+            throw error(HttpStatus.BAD_REQUEST, "Enter your name and a valid Indian mobile number.");
+        }
+        return new Contact(request.guestName().strip(), request.guestPhone());
     }
 
     void webhook(UUID branch, byte[] raw, String signature) {
@@ -171,14 +181,14 @@ public class PickupService {
         access.requirePermission(auth, tenant, branch, "kitchen:operate");
         access.requireBranchInTenant(tenant, branch);
         requireSelfService(branch);
-        return dao.queue(tenant, branch);
+        return dao.queue(tenant, branch, false);
     }
 
     List<Order> orders(UUID tenant, UUID branch, boolean collected, Authentication auth) {
         access.requirePermission(auth, tenant, branch, "orders:read");
         access.requireBranchInTenant(tenant, branch);
         requireSelfService(branch);
-        return collected ? dao.collectedOrders(tenant, branch) : dao.queue(tenant, branch);
+        return collected ? dao.collectedOrders(tenant, branch) : dao.queue(tenant, branch, true);
     }
 
     void advance(UUID tenant, UUID branch, UUID item, String next, Authentication auth) {

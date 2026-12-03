@@ -1,5 +1,6 @@
 package com.restaurantos.modules.pickup;
 
+import com.restaurantos.modules.pickup.PickupDto.Contact;
 import com.restaurantos.modules.pickup.PickupDto.Item;
 import com.restaurantos.modules.pickup.PickupDto.Order;
 import java.sql.ResultSet;
@@ -41,11 +42,16 @@ class PickupDao {
                 .stream().findFirst().orElse(null);
     }
 
-    boolean insert(UUID id, UUID tenant, UUID branch, String tokenHash, String cartHash, String key, long amount) {
+    boolean insert(UUID id, UUID tenant, UUID branch, String tokenHash, String cartHash, String key, long amount, Contact contact) {
         return jdbc.update("""
-                INSERT INTO pickup_orders(id, tenant_id, branch_id, guest_token_hash, cart_hash, merchant_key_id, amount_paise)
-                VALUES (?,?,?,?,?,?,?) ON CONFLICT (guest_token_hash) DO NOTHING
-                """, id, tenant, branch, tokenHash, cartHash, key, amount) == 1;
+                INSERT INTO pickup_orders(id, tenant_id, branch_id, guest_token_hash, cart_hash, merchant_key_id, amount_paise, guest_name, guest_phone)
+                VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (guest_token_hash) DO NOTHING
+                """, id, tenant, branch, tokenHash, cartHash, key, amount, contact.name(), contact.phone()) == 1;
+    }
+
+    void updateContact(UUID order, Contact contact) {
+        jdbc.update("UPDATE pickup_orders SET guest_name=?, guest_phone=? WHERE id=? AND paid_at IS NULL",
+                contact.name(), contact.phone(), order);
     }
 
     void insertItem(UUID order, UUID itemId, String name, int quantity, long unitPrice, int prepMinutes) {
@@ -68,24 +74,27 @@ class PickupDao {
 
     Order tracking(UUID branch, String tokenHash) {
         return jdbc.query("""
-                SELECT id, pickup_number, amount_paise, paid_at FROM pickup_orders
+                SELECT id, pickup_number, amount_paise, paid_at, NULL AS guest_name, NULL AS guest_phone FROM pickup_orders
                 WHERE branch_id=? AND guest_token_hash=?
                 """, this::header, branch, tokenHash).stream().findFirst().map(this::withItems).orElse(null);
     }
 
-    List<Order> queue(UUID tenant, UUID branch) {
+    List<Order> queue(UUID tenant, UUID branch, boolean includeContact) {
         List<Order> headers = jdbc.query("""
-                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at FROM pickup_orders o
+                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at,
+                       CASE WHEN ? THEN o.guest_name END AS guest_name,
+                       CASE WHEN ? THEN o.guest_phone END AS guest_phone
+                FROM pickup_orders o
                 WHERE o.tenant_id=? AND o.branch_id=? AND o.paid_at IS NOT NULL
                 AND EXISTS (SELECT 1 FROM pickup_items i WHERE i.order_id=o.id AND i.status <> 'COLLECTED')
                 ORDER BY o.paid_at LIMIT 150
-                """, this::header, tenant, branch);
+                """, this::header, includeContact, includeContact, tenant, branch);
         return withItems(headers);
     }
 
     List<Order> collectedOrders(UUID tenant, UUID branch) {
         List<Order> headers = jdbc.query("""
-                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at FROM pickup_orders o
+                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at, o.guest_name, o.guest_phone FROM pickup_orders o
                 WHERE o.tenant_id=? AND o.branch_id=? AND o.paid_at IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM pickup_items i WHERE i.order_id=o.id AND i.status <> 'COLLECTED')
                 ORDER BY o.paid_at DESC, o.id DESC LIMIT 150
@@ -107,7 +116,7 @@ class PickupDao {
             return result;
         });
         return headers.stream().map(h -> new Order(h.id(), h.pickupNumber(), h.amountPaise(), h.paidAt(),
-                items.getOrDefault(h.id(), List.of()))).toList();
+                items.getOrDefault(h.id(), List.of()), h.contact())).toList();
     }
 
     List<String> readyNumbers(UUID branch) {
@@ -130,8 +139,10 @@ class PickupDao {
     private Order header(ResultSet rs, int row) throws SQLException {
         var paid = rs.getTimestamp("paid_at");
         Instant paidAt = paid == null ? null : paid.toInstant();
+        String name = rs.getString("guest_name");
+        Contact contact = name == null ? null : new Contact(name, rs.getString("guest_phone"));
         return new Order(rs.getObject("id", UUID.class), paid == null ? null : number(rs.getLong("pickup_number")),
-                rs.getLong("amount_paise"), paidAt, List.of());
+                rs.getLong("amount_paise"), paidAt, List.of(), contact);
     }
 
     private Order withItems(Order order) {
@@ -139,7 +150,7 @@ class PickupDao {
                 SELECT id, name, quantity, unit_price_paise, prep_minutes, status
                 FROM pickup_items WHERE order_id=? ORDER BY prep_minutes, id
                 """, this::item, order.id());
-        return new Order(order.id(), order.pickupNumber(), order.amountPaise(), order.paidAt(), items);
+        return new Order(order.id(), order.pickupNumber(), order.amountPaise(), order.paidAt(), items, order.contact());
     }
 
     private Item item(ResultSet rs, int row) throws SQLException {
