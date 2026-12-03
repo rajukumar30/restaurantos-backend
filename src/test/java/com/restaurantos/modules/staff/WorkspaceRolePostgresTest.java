@@ -143,7 +143,7 @@ class WorkspaceRolePostgresTest {
         outbound.setSessionId(socket);
         outbound.setSubscriptionId("billing");
         outbound.setDestination(billingTopic(tenant, branch));
-        Message<?> delivery = MessageBuilder.createMessage(new byte[0], outbound.getMessageHeaders());
+        Message<byte[]> delivery = MessageBuilder.createMessage(new byte[0], outbound.getMessageHeaders());
         try {
             subscription.setDestination(billingTopic(tenant, sibling));
             assertThrows(SecurityException.class, () -> realtime.preSend(frame(subscription), null));
