@@ -80,6 +80,20 @@ class PickupDao {
                 AND EXISTS (SELECT 1 FROM pickup_items i WHERE i.order_id=o.id AND i.status <> 'COLLECTED')
                 ORDER BY o.paid_at LIMIT 150
                 """, this::header, tenant, branch);
+        return withItems(headers);
+    }
+
+    List<Order> collectedOrders(UUID tenant, UUID branch) {
+        List<Order> headers = jdbc.query("""
+                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at FROM pickup_orders o
+                WHERE o.tenant_id=? AND o.branch_id=? AND o.paid_at IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM pickup_items i WHERE i.order_id=o.id AND i.status <> 'COLLECTED')
+                ORDER BY o.paid_at DESC, o.id DESC LIMIT 150
+                """, this::header, tenant, branch);
+        return withItems(headers);
+    }
+
+    private List<Order> withItems(List<Order> headers) {
         if (headers.isEmpty()) return List.of();
         var parameters = new org.springframework.jdbc.core.namedparam.MapSqlParameterSource(
                 "orders", headers.stream().map(Order::id).toList());

@@ -174,6 +174,13 @@ public class PickupService {
         return dao.queue(tenant, branch);
     }
 
+    List<Order> orders(UUID tenant, UUID branch, boolean collected, Authentication auth) {
+        access.requirePermission(auth, tenant, branch, "orders:read");
+        access.requireBranchInTenant(tenant, branch);
+        requireSelfService(branch);
+        return collected ? dao.collectedOrders(tenant, branch) : dao.queue(tenant, branch);
+    }
+
     void advance(UUID tenant, UUID branch, UUID item, String next, Authentication auth) {
         access.requirePermission(auth, tenant, branch, "kitchen:operate");
         access.requireBranchInTenant(tenant, branch);

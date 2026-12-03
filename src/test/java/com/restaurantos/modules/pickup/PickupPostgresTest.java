@@ -64,6 +64,8 @@ class PickupPostgresTest {
         assertEquals(checkout, tx.execute(s -> service.checkout(branch, token, request)));
         verify(gateway, times(1)).createOrder(eq(merchant), any(), eq(18000L));
         assertTrue(service.queue(tenant, branch, auth).isEmpty());
+        assertTrue(service.orders(tenant, branch, false, auth).isEmpty());
+        assertTrue(service.orders(tenant, branch, true, auth).isEmpty());
         assertNull(service.track(branch, token).pickupNumber());
         assertThrows(ResponseStatusException.class, () -> service.webhook(branch, captured(suffix, 18000), "invalid"));
         service.webhook(branch, captured(suffix, 17999), "verified");
@@ -75,6 +77,8 @@ class PickupPostgresTest {
         service.webhook(branch, captured(suffix, 18000), "verified");
         assertEquals(paid.pickupNumber(), service.track(branch, token).pickupNumber());
         assertEquals(1, service.queue(tenant, branch, auth).size());
+        assertEquals(List.of(paid.id()), service.orders(tenant, branch, false, auth).stream().map(Order::id).toList());
+        assertTrue(service.orders(tenant, branch, true, auth).isEmpty());
         UUID readyItem = paid.items().getFirst().id();
         UUID slowItem = paid.items().getLast().id();
         assertThrows(ResponseStatusException.class, () -> service.advance(tenant, branch, readyItem, "COLLECTED", auth));
@@ -87,6 +91,8 @@ class PickupPostgresTest {
         service.advance(tenant, branch, slowItem, "READY", auth);
         service.advance(tenant, branch, slowItem, "COLLECTED", auth);
         assertTrue(service.queue(tenant, branch, auth).isEmpty());
+        assertTrue(service.orders(tenant, branch, false, auth).isEmpty());
+        assertEquals(List.of(paid.id()), service.orders(tenant, branch, true, auth).stream().map(Order::id).toList());
     }
 
     private byte[] captured(String suffix, long amount) {

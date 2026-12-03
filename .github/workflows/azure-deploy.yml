@@ -1,8 +1,11 @@
 name: Deploy Krlio backend to Azure
 
-# Manual deployment until Azure OIDC and application settings are configured.
+# Run once for the owner pickup orders release.
 on:
   workflow_dispatch:
+  push:
+    branches: [chore/bootstrap]
+    paths: [src/main/java/com/restaurantos/modules/pickup/PickupController.java]
 
 permissions:
   contents: read

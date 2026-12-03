@@ -73,6 +73,12 @@ public class PickupController {
         return ApiResponse.success("Pickup queue", service.queue(tenant, branch, auth));
     }
 
+    @GetMapping("/tenants/{tenant}/branches/{branch}/pickup/orders")
+    ApiResponse<List<Order>> orders(@PathVariable UUID tenant, @PathVariable UUID branch,
+                                    @RequestParam(defaultValue = "false") boolean collected, Authentication auth) {
+        return ApiResponse.success("Pickup orders", service.orders(tenant, branch, collected, auth));
+    }
+
     @PatchMapping("/tenants/{tenant}/branches/{branch}/pickup/items/{item}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void advance(@PathVariable UUID tenant, @PathVariable UUID branch, @PathVariable UUID item,
