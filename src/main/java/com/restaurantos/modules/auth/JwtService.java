@@ -37,7 +37,7 @@ public class JwtService {
         this.issuer = issuer;
         this.audience = audience;
         this.parser = Jwts.parser().verifyWith(key).requireIssuer(issuer).requireAudience(audience)
-                .sig().clear().add(Jwts.SIG.HS256).and().build();
+                .build();
     }
 
     public String issue(UUID userId, String email, List<String> authorities) {
@@ -50,7 +50,11 @@ public class JwtService {
     }
 
     public Claims parse(String token) {
-        var claims = parser.parseSignedClaims(token).getPayload();
+        var signed = parser.parseSignedClaims(token);
+        if (!Jwts.SIG.HS256.getId().equals(signed.getHeader().getAlgorithm())) {
+            throw new MalformedJwtException("Unsupported workspace signature algorithm");
+        }
+        var claims = signed.getPayload();
         if (claims.getSubject() == null || claims.getExpiration() == null || claims.getId() == null) {
             throw new MalformedJwtException("Workspace session claims are incomplete");
         }
