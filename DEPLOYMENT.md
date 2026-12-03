@@ -16,6 +16,10 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 | `PLATFORM_ADMIN_NAME` | No | Defaults to Platform Administrator |
 | `PORT` | Host-provided | Defaults to 8080 |
 | `JWT_EXPIRATION_MINUTES` | No | Defaults to 60 |
+| `JWT_ISSUER` | No | Defaults to `orvilo` |
+| `JWT_AUDIENCE` | No | Defaults to `orvilo-workspace` |
+
+Workspace tokens issued before the issuer, audience and session ID rollout require a fresh login. Keep the signing secret, issuer and audience consistent across instances of the same environment. Deploy the backend migration and logout endpoint before the workspace frontend.
 
 Do not commit production secrets or place them in frontend environment variables.
 

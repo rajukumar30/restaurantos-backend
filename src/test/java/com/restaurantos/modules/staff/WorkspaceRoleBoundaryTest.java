@@ -40,7 +40,8 @@ class WorkspaceRoleBoundaryTest {
     private final UUID cashier = UUID.randomUUID();
     private final UUID owner = UUID.randomUUID();
     private final AuthDao auth = mock(AuthDao.class);
-    private final JwtService jwt = new JwtService("synthetic-local-test-key-not-for-use-in-prod", 60);
+    private final JwtService jwt = new JwtService("synthetic-local-test-key-not-for-use-in-prod", 60,
+            "orvilo", "orvilo-workspace");
     private MockMvc mvc;
 
     @BeforeEach

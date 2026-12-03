@@ -37,15 +37,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             try {
                 Claims claims = jwtService.parse(header.substring(7));
                 UUID userId = UUID.fromString(claims.getSubject());
+                JwtService.Session session = JwtService.session(claims);
+                if (authDao.revokedSession(session.id())) {
+                    SecurityContextHolder.clearContext();
+                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Session revoked");
+                    return;
+                }
                 String uri = request.getRequestURI();
-                boolean platformRoute = uri.startsWith("/api/v1/platform/") || uri.equals("/api/v1/platform");
-                boolean active = platformRoute ? adminAccess.active(userId) : authDao.activeUser(userId);
+                List<?> roles = claims.get("authorities", List.class);
+                boolean platformSession = roles != null && roles.contains("PLATFORM_ADMIN");
+                boolean active = platformSession ? adminAccess.active(userId) : authDao.activeUser(userId);
                 if (!active) {
                     SecurityContextHolder.clearContext();
                     response.sendError(HttpServletResponse.SC_FORBIDDEN, "Account access revoked");
                     return;
                 }
-                List<?> roles = claims.get("authorities", List.class);
                 var authorities = roles == null ? List.<SimpleGrantedAuthority>of() :
                     roles.stream().map(String::valueOf).map(SimpleGrantedAuthority::new).toList();
                 // Recheck operational staff access on every tenant API call, including existing JWTs.
@@ -58,9 +64,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     return;
                 }
                 var authentication = new UsernamePasswordAuthenticationToken(userId, null, authorities);
+                authentication.setDetails(session);
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (JwtException | IllegalArgumentException ignored) {
                 SecurityContextHolder.clearContext();
+                String uri = request.getRequestURI();
+                if (uri.startsWith("/api/v1/") && !uri.startsWith("/api/v1/public/")
+                        && !uri.equals("/api/v1/auth/login")) {
+                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired session");
+                    return;
+                }
             }
         }
         filterChain.doFilter(request, response);

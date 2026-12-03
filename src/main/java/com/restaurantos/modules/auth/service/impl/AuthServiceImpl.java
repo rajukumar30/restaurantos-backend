@@ -56,6 +56,11 @@ public class AuthServiceImpl implements AuthService {
    TimeUnit.NANOSECONDS.toMillis(finished-start), memberships.size());
   return new LoginResponse(token,"Bearer",user.id(),user.name(),user.email(),authorities,memberships);
  }
+ @Override
+ @Transactional
+ public void logout(JwtService.Session session){
+  dao.revokeSession(session.id(),session.expiresAt());
+ }
  private boolean allowedMembership(List<String> roleKeys,java.util.UUID tenantId){
   Set<String> roles=new java.util.HashSet<>(roleKeys.stream()
    .map(r->r.toUpperCase(Locale.ROOT)).toList());

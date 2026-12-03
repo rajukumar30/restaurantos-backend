@@ -121,6 +121,9 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
             try {
                 var claims = jwt.parse(bearer.substring(7));
                 UUID userId = UUID.fromString(claims.getSubject());
+                JwtService.Session session = JwtService.session(claims);
+                if (auth.revokedSession(session.id()))
+                    throw new SecurityException("Session revoked");
                 if (!admins.active(userId) && auth.activeMemberships(userId).isEmpty())
                     throw new SecurityException("Account access revoked");
                 Date expiration = claims.getExpiration();
@@ -128,9 +131,11 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
                     throw new SecurityException("Expired credentials");
                 long expiresAt = expiration.getTime();
                 headers.getSessionAttributes().put("jwtExpiresAt", expiresAt);
+                headers.getSessionAttributes().put("workspaceSessionId", session.id());
                 var principal = new UsernamePasswordAuthenticationToken(userId, null, List.of());
                 headers.setUser(principal);
-                sessions.put(sessionId, new ConnectedSession(principal, Map.of("jwtExpiresAt", expiresAt)));
+                sessions.put(sessionId, new ConnectedSession(principal,
+                        Map.of("jwtExpiresAt", expiresAt, "workspaceSessionId", session.id())));
             } catch (JwtException | IllegalArgumentException e) {
                 throw new SecurityException("Invalid or expired credentials");
             }
@@ -171,6 +176,9 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
             Object expiresAt = headers.getSessionAttributes() == null ? null : headers.getSessionAttributes().get("jwtExpiresAt");
             if (!(expiresAt instanceof Long expiry) || expiry <= System.currentTimeMillis())
                 throw new SecurityException("Session expired; reconnect required");
+            Object workspaceSession = headers.getSessionAttributes().get("workspaceSessionId");
+            if (!(workspaceSession instanceof UUID id) || auth.revokedSession(id))
+                throw new SecurityException("Session revoked");
             // Recheck account revocation for each new subscription, not only at CONNECT.
             if (!admins.active(userId) && auth.activeMemberships(userId).isEmpty())
                 throw new SecurityException("Account access revoked");

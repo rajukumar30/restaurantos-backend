@@ -37,6 +37,7 @@ class RealtimeChannelInterceptorTest {
     private final UUID tenant = UUID.randomUUID();
     private final UUID branch = UUID.randomUUID();
     private static final String SESSION_ID = "staff-session";
+    private final UUID tokenId = UUID.randomUUID();
 
     @BeforeEach
     void setup() {
@@ -52,7 +53,8 @@ class RealtimeChannelInterceptorTest {
 
     private org.springframework.messaging.Message<byte[]> message(StompHeaderAccessor headers) {
         if (headers.getCommand() == StompCommand.SUBSCRIBE && headers.getSessionAttributes() == null) {
-            headers.setSessionAttributes(new java.util.HashMap<>(java.util.Map.of("jwtExpiresAt", System.currentTimeMillis() + 60000L)));
+            headers.setSessionAttributes(new java.util.HashMap<>(java.util.Map.of(
+                    "jwtExpiresAt", System.currentTimeMillis() + 60000L, "workspaceSessionId", tokenId)));
         }
         headers.setLeaveMutable(true);
         return MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
@@ -163,6 +165,7 @@ class RealtimeChannelInterceptorTest {
         Claims claims = mock(Claims.class);
         when(claims.getSubject()).thenReturn(user.toString());
         when(claims.getExpiration()).thenReturn(new java.util.Date(expiry));
+        when(claims.getId()).thenReturn(tokenId.toString());
         when(jwt.parse("staff-token")).thenReturn(claims);
         StompHeaderAccessor headers = StompHeaderAccessor.create(StompCommand.CONNECT);
         headers.setSessionId(SESSION_ID);

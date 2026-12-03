@@ -33,6 +33,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -154,6 +155,14 @@ class WorkspaceRolePostgresTest {
             assertNotNull(realtime.authorizeOutbound(delivery));
             request(token, tenant, branch, "checkout").andExpect(status().isOk());
 
+            jdbc.update("DELETE FROM user_roles WHERE tenant_user_id=? AND branch_id=?", cashier.membership(), branch);
+            request(token, tenant, branch, "checkout").andExpect(status().isForbidden());
+            assertNull(realtime.authorizeOutbound(delivery));
+            jdbc.update("""
+                INSERT INTO user_roles(tenant_id,tenant_user_id,role_id,branch_id)
+                SELECT tenant_id,?,id,? FROM roles WHERE tenant_id=? AND role_key='CASHIER'
+                """, cashier.membership(), branch, tenant);
+
             jdbc.update("UPDATE branch_users SET status='INACTIVE' WHERE tenant_user_id=? AND branch_id=?", cashier.membership(), branch);
             request(token, tenant, branch, "checkout").andExpect(status().isForbidden());
             assertNull(realtime.authorizeOutbound(delivery));
@@ -163,6 +172,35 @@ class WorkspaceRolePostgresTest {
             jdbc.update("UPDATE app_users SET status='INACTIVE' WHERE id=?", cashier.user());
             request(token, tenant, branch, "orders").andExpect(status().isForbidden());
             assertNull(realtime.authorizeOutbound(delivery));
+        } finally {
+            realtime.disconnected(new SessionDisconnectEvent(this, delivery, socket, CloseStatus.NORMAL));
+        }
+    }
+
+    @Test
+    void logoutRevokesOnlyTheSignedOutSessionForHttpAndRealtime() throws Exception {
+        StaffRole cashier = invite(owner(tenant), "CASHIER", true);
+        String token = token(cashier.user());
+        String otherSession = token(cashier.user());
+        String socket = UUID.randomUUID().toString();
+        var connect = StompHeaderAccessor.create(StompCommand.CONNECT);
+        connect.setSessionId(socket);
+        connect.setSessionAttributes(new HashMap<>());
+        connect.setNativeHeader("Authorization", "Bearer " + token);
+        realtime.preSend(frame(connect), null);
+        var outbound = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        outbound.setSessionId(socket);
+        outbound.setSubscriptionId("billing");
+        outbound.setDestination(billingTopic(tenant, branch));
+        var delivery = MessageBuilder.createMessage(new byte[0], outbound.getMessageHeaders());
+        try {
+            assertNotNull(realtime.authorizeOutbound(delivery));
+            mvc.perform(post("/api/v1/auth/logout").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isNoContent());
+            request(token, tenant, branch, "checkout").andExpect(status().isUnauthorized());
+            request(otherSession, tenant, branch, "checkout").andExpect(status().isOk());
+            assertNull(realtime.authorizeOutbound(delivery));
+            assertThrows(SecurityException.class, () -> realtime.preSend(frame(connect), null));
         } finally {
             realtime.disconnected(new SessionDisconnectEvent(this, delivery, socket, CloseStatus.NORMAL));
         }

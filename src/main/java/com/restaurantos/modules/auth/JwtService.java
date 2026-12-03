@@ -1,7 +1,9 @@
 package com.restaurantos.modules.auth;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -17,22 +19,45 @@ import java.util.UUID;
 public class JwtService {
     private final SecretKey key;
     private final long expirationMinutes;
+    private final String issuer;
+    private final String audience;
+    private final JwtParser parser;
+
+    public record Session(UUID id, Instant expiresAt) {}
 
     public JwtService(@Value("${restaurantos.security.jwt-secret}") String secret,
-                      @Value("${restaurantos.security.jwt-expiration-minutes:60}") long expirationMinutes) {
+                      @Value("${restaurantos.security.jwt-expiration-minutes:60}") long expirationMinutes,
+                      @Value("${restaurantos.security.jwt-issuer:orvilo}") String issuer,
+                      @Value("${restaurantos.security.jwt-audience:orvilo-workspace}") String audience) {
+        if (expirationMinutes <= 0 || issuer.isBlank() || audience.isBlank()) {
+            throw new IllegalArgumentException("Workspace token issuer, audience and a positive lifetime are required");
+        }
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expirationMinutes = expirationMinutes;
+        this.issuer = issuer;
+        this.audience = audience;
+        this.parser = Jwts.parser().verifyWith(key).requireIssuer(issuer).requireAudience(audience)
+                .sig().clear().add(Jwts.SIG.HS256).and().build();
     }
 
     public String issue(UUID userId, String email, List<String> authorities) {
         Instant now = Instant.now();
-        return Jwts.builder().subject(userId.toString()).claim("email", email)
+        return Jwts.builder().issuer(issuer).audience().add(audience).and()
+                .id(UUID.randomUUID().toString()).subject(userId.toString()).claim("email", email)
                 .claim("authorities", authorities).issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(expirationMinutes * 60)))
-                .signWith(key).compact();
+                .signWith(key, Jwts.SIG.HS256).compact();
     }
 
     public Claims parse(String token) {
-        return Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+        var claims = parser.parseSignedClaims(token).getPayload();
+        if (claims.getSubject() == null || claims.getExpiration() == null || claims.getId() == null) {
+            throw new MalformedJwtException("Workspace session claims are incomplete");
+        }
+        return claims;
+    }
+
+    public static Session session(Claims claims) {
+        return new Session(UUID.fromString(claims.getId()), claims.getExpiration().toInstant());
     }
 }

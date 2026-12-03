@@ -3,6 +3,8 @@ import com.restaurantos.modules.auth.entity.AuthUser;
 import com.restaurantos.modules.auth.dto.TenantMembership;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 @Repository
@@ -20,6 +22,17 @@ public class AuthDao {
  public boolean activeUser(UUID userId){
   return Boolean.TRUE.equals(jdbc.queryForObject(
    "SELECT EXISTS(SELECT 1 FROM app_users WHERE id=? AND status='ACTIVE')",Boolean.class,userId));
+ }
+ public boolean revokedSession(UUID sessionId){
+  return Boolean.TRUE.equals(jdbc.queryForObject(
+   "SELECT EXISTS(SELECT 1 FROM revoked_workspace_sessions WHERE session_id=?)",Boolean.class,sessionId));
+ }
+ public void revokeSession(UUID sessionId,Instant expiresAt){
+  jdbc.update("""
+   INSERT INTO revoked_workspace_sessions(session_id,expires_at) VALUES (?,?)
+   ON CONFLICT (session_id) DO NOTHING
+   """,sessionId,Timestamp.from(expiresAt));
+  jdbc.update("DELETE FROM revoked_workspace_sessions WHERE expires_at <= CURRENT_TIMESTAMP");
  }
  public List<String> roleKeys(UUID userId,UUID tenantId){
   return jdbc.query("""
