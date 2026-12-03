@@ -21,12 +21,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final PlatformAdminAccessDao adminAccess;
     private final AuthDao authDao;
     private final TenantFeatureAccess features;
+    private final PlatformAdminMfa adminMfa;
 
-    public JwtAuthenticationFilter(JwtService jwtService, PlatformAdminAccessDao adminAccess,AuthDao authDao,TenantFeatureAccess features) {
+    public JwtAuthenticationFilter(JwtService jwtService, PlatformAdminAccessDao adminAccess,AuthDao authDao,TenantFeatureAccess features,
+                                   PlatformAdminMfa adminMfa) {
         this.jwtService = jwtService;
         this.adminAccess = adminAccess;
         this.authDao=authDao;
         this.features=features;
+        this.adminMfa=adminMfa;
     }
 
     @Override
@@ -46,6 +49,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String uri = request.getRequestURI();
                 List<?> roles = claims.get("authorities", List.class);
                 boolean platformSession = roles != null && roles.contains("PLATFORM_ADMIN");
+                if (platformSession && !adminMfa.authorizes(userId, claims.get("platformMfa", String.class))) {
+                    SecurityContextHolder.clearContext();
+                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Platform administrator sign-in required");
+                    return;
+                }
                 boolean active = platformSession ? adminAccess.active(userId) : authDao.activeUser(userId);
                 if (!active) {
                     SecurityContextHolder.clearContext();

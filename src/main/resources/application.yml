@@ -42,6 +42,7 @@ restaurantos:
     jwt-expiration-minutes: ${JWT_EXPIRATION_MINUTES:60}
     jwt-issuer: ${JWT_ISSUER:orvilo}
     jwt-audience: ${JWT_AUDIENCE:orvilo-workspace}
+    platform-mfa-seeds: ${PLATFORM_ADMIN_MFA_SEEDS:}
   bootstrap:
     admin-email: ${PLATFORM_ADMIN_EMAIL:}
     admin-password: ${PLATFORM_ADMIN_PASSWORD:}

@@ -1,6 +1,7 @@
 package com.restaurantos.modules.realtime.security;
 
 import com.restaurantos.modules.auth.JwtService;
+import com.restaurantos.modules.auth.PlatformAdminMfa;
 import com.restaurantos.modules.dining.service.DiningSessionService;
 import com.restaurantos.modules.auth.repository.AuthDao;
 import com.restaurantos.modules.auth.repository.PlatformAdminAccessDao;
@@ -46,12 +47,14 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
     private final PlatformAdminAccessDao admins;
     private final TenantAccessDao access;
     private final TenantFeatureAccess features;
+    private final PlatformAdminMfa adminMfa;
     private final Map<String, ConnectedSession> sessions = new ConcurrentHashMap<>();
 
     private record ConnectedSession(Principal principal, Map<String, Object> attributes) {}
 
     public RealtimeChannelInterceptor(JwtService jwt, AuthDao auth, PlatformAdminAccessDao admins,
-                                      TenantAccessDao access, TenantFeatureAccess features, OrderQueryDao orders, ServiceRequestDao serviceRequests,DiningSessionService dining) {
+                                      TenantAccessDao access, TenantFeatureAccess features, OrderQueryDao orders,
+                                      ServiceRequestDao serviceRequests, DiningSessionService dining, PlatformAdminMfa adminMfa) {
         this.serviceRequests = serviceRequests;this.dining=dining;
         this.orders = orders;
         this.jwt = jwt;
@@ -59,6 +62,7 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
         this.admins = admins;
         this.access = access;
         this.features = features;
+        this.adminMfa = adminMfa;
     }
 
     /**
@@ -122,6 +126,11 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
                 var claims = jwt.parse(bearer.substring(7));
                 UUID userId = UUID.fromString(claims.getSubject());
                 JwtService.Session session = JwtService.session(claims);
+                var authorities = claims.get("authorities", List.class);
+                boolean privileged = authorities != null && authorities.contains("PLATFORM_ADMIN");
+                String enrollmentId = claims.get("platformMfa", String.class);
+                if (privileged && (!admins.active(userId) || !adminMfa.authorizes(userId, enrollmentId)))
+                    throw new SecurityException("Platform administrator sign-in required");
                 if (auth.revokedSession(session.id()))
                     throw new SecurityException("Session revoked");
                 if (!admins.active(userId) && auth.activeMemberships(userId).isEmpty())
@@ -132,10 +141,13 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
                 long expiresAt = expiration.getTime();
                 headers.getSessionAttributes().put("jwtExpiresAt", expiresAt);
                 headers.getSessionAttributes().put("workspaceSessionId", session.id());
+                if (privileged) headers.getSessionAttributes().put("platformMfa", enrollmentId);
                 var principal = new UsernamePasswordAuthenticationToken(userId, null, List.of());
                 headers.setUser(principal);
-                sessions.put(sessionId, new ConnectedSession(principal,
-                        Map.of("jwtExpiresAt", expiresAt, "workspaceSessionId", session.id())));
+                var sessionAttributes = privileged
+                        ? Map.<String, Object>of("jwtExpiresAt", expiresAt, "workspaceSessionId", session.id(), "platformMfa", enrollmentId)
+                        : Map.<String, Object>of("jwtExpiresAt", expiresAt, "workspaceSessionId", session.id());
+                sessions.put(sessionId, new ConnectedSession(principal, sessionAttributes));
             } catch (JwtException | IllegalArgumentException e) {
                 throw new SecurityException("Invalid or expired credentials");
             }
@@ -179,6 +191,9 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
             Object workspaceSession = headers.getSessionAttributes().get("workspaceSessionId");
             if (!(workspaceSession instanceof UUID id) || auth.revokedSession(id))
                 throw new SecurityException("Session revoked");
+            if (headers.getSessionAttributes().get("platformMfa") instanceof String enrollment
+                    && (!admins.active(userId) || !adminMfa.authorizes(userId, enrollment)))
+                throw new SecurityException("Platform administrator sign-in required");
             // Recheck account revocation for each new subscription, not only at CONNECT.
             if (!admins.active(userId) && auth.activeMemberships(userId).isEmpty())
                 throw new SecurityException("Account access revoked");

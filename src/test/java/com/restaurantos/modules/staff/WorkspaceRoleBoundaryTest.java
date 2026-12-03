@@ -62,7 +62,7 @@ class WorkspaceRoleBoundaryTest {
         when(reports.timezone(tenant, branch)).thenReturn("Asia/Kolkata");
         var access = new TenantAccessService(permissions);
         var features = mock(TenantFeatureAccess.class);
-        var filter = new JwtAuthenticationFilter(jwt, mock(PlatformAdminAccessDao.class), auth, features);
+        var filter = new JwtAuthenticationFilter(jwt, mock(PlatformAdminAccessDao.class), auth, features, mock(com.restaurantos.modules.auth.PlatformAdminMfa.class));
         mvc = MockMvcBuilders.standaloneSetup(
                 new OrderController(new OrderQueryServiceImpl(mock(OrderQueryDao.class), access, features, null), null),
                 new CheckoutController(new CheckoutServiceImpl(mock(CheckoutDao.class), billing, access, features, null), null),

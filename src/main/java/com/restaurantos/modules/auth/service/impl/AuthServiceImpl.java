@@ -1,5 +1,6 @@
 package com.restaurantos.modules.auth.service.impl;
 import com.restaurantos.modules.auth.JwtService;
+import com.restaurantos.modules.auth.PlatformAdminMfa;
 import com.restaurantos.modules.platform.TenantFeatureAccess;
 import com.restaurantos.modules.auth.dto.*;
 import com.restaurantos.modules.auth.entity.AuthUser;
@@ -24,8 +25,10 @@ public class AuthServiceImpl implements AuthService {
  private final PasswordEncoder passwordEncoder;
  private final JwtService jwt;
  private final TenantFeatureAccess features;
- public AuthServiceImpl(AuthDao dao,PasswordEncoder passwordEncoder,JwtService jwt,TenantFeatureAccess features){
-  this.dao=dao;this.passwordEncoder=passwordEncoder;this.jwt=jwt;this.features=features;
+ private final PlatformAdminMfa adminMfa;
+ public AuthServiceImpl(AuthDao dao,PasswordEncoder passwordEncoder,JwtService jwt,TenantFeatureAccess features,
+                        PlatformAdminMfa adminMfa){
+  this.dao=dao;this.passwordEncoder=passwordEncoder;this.jwt=jwt;this.features=features;this.adminMfa=adminMfa;
  }
  @Override
  @Transactional(readOnly=true)
@@ -39,14 +42,27 @@ public class AuthServiceImpl implements AuthService {
   long passwordVerified=System.nanoTime();
   AuthUser user=users.getFirst();
   List<String> authorities=new ArrayList<>();
-  if(dao.isPlatformAdmin(user.id()))authorities.add("PLATFORM_ADMIN");
+  String mfaEnrollmentId=null;
+  if(dao.isPlatformAdmin(user.id())){
+   var result=adminMfa.verify(user.id(),request.authenticatorCode());
+   mfaEnrollmentId=switch(result.status()){
+    case VERIFIED -> result.enrollmentId();
+    case CODE_REQUIRED -> throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED,"Enter your authenticator code");
+    case INVALID_CODE -> throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid or already used authenticator code");
+    case RATE_LIMITED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Too many authenticator attempts. Try again in a few minutes.");
+    case NOT_ENROLLED -> throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Platform administrator MFA enrollment required");
+   };
+   authorities.add("PLATFORM_ADMIN");
+  }
   List<TenantMembership> memberships=dao.activeMembershipsWithRoles(user.id()).stream()
    .filter(m->allowedMembership(m.roleKeys(),m.membership().tenantId()))
    .map(AuthDao.MembershipWithRoles::membership).toList();
   long membershipsChecked=System.nanoTime();
   if(!memberships.isEmpty())authorities.add("TENANT_USER");
   if(authorities.isEmpty())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Account disabled or access denied. Contact your restaurant administrator.");
-  String token=jwt.issue(user.id(),user.email(),authorities);
+  String token=authorities.contains("PLATFORM_ADMIN")
+   ?jwt.issue(user.id(),user.email(),authorities,mfaEnrollmentId)
+   :jwt.issue(user.id(),user.email(),authorities);
   long finished=System.nanoTime();
   log.info("Login timing lookupMs={} passwordMs={} membershipAndPermissionsMs={} jwtMs={} totalMs={} membershipCount={}",
    TimeUnit.NANOSECONDS.toMillis(userLookup-start),

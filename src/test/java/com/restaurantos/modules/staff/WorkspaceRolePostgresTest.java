@@ -56,6 +56,7 @@ class WorkspaceRolePostgresTest {
     @Autowired private RestaurantOnboardingDao onboarding;
     @Autowired private RealtimeChannelInterceptor realtime;
 
+    private static final UUID PLATFORM_USER = UUID.randomUUID();
     private final UUID tenant = UUID.randomUUID();
     private final UUID otherTenant = UUID.randomUUID();
     private final UUID branch = UUID.randomUUID();
@@ -70,6 +71,8 @@ class WorkspaceRolePostgresTest {
         registry.add("spring.datasource.url", () -> System.getenv("ORVILO_TEST_DATABASE"));
         registry.add("spring.datasource.username", () -> "orvilo");
         registry.add("spring.datasource.password", () -> "test");
+        registry.add("restaurantos.security.platform-mfa-seeds",
+                () -> "{\"" + PLATFORM_USER + "\":\"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ\"}");
     }
 
     @BeforeEach
@@ -208,10 +211,11 @@ class WorkspaceRolePostgresTest {
 
     @Test
     void platformAuditExportRequiresCurrentPlatformAccess() throws Exception {
-        UUID user = UUID.randomUUID();
+        UUID user = PLATFORM_USER;
         onboarding.insertOwner(user, "Platform operator", user + "@example.test", null, "fixture");
         jdbc.update("INSERT INTO platform_admins(user_id) VALUES(?)", user);
-        String token = jwt.issue(user, user + "@example.test", List.of("PLATFORM_ADMIN"));
+        String token = jwt.issue(user, user + "@example.test", List.of("PLATFORM_ADMIN"),
+                "6ed645ef0e1abea1bf1e4e935ff04f9e18d39812387f63cda3415b46240f0405");
         mvc.perform(get("/api/v1/platform/audit").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk());
         request(token, tenant, branch, "orders").andExpect(status().isForbidden());

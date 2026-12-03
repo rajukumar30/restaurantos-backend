@@ -41,9 +41,14 @@ public class JwtService {
     }
 
     public String issue(UUID userId, String email, List<String> authorities) {
+        return issue(userId, email, authorities, null);
+    }
+
+    public String issue(UUID userId, String email, List<String> authorities, String mfaEnrollmentId) {
         Instant now = Instant.now();
         return Jwts.builder().issuer(issuer).audience().add(audience).and()
                 .id(UUID.randomUUID().toString()).subject(userId.toString()).claim("email", email)
+                .claim("platformMfa", mfaEnrollmentId)
                 .claim("authorities", authorities).issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(expirationMinutes * 60)))
                 .signWith(key, Jwts.SIG.HS256).compact();

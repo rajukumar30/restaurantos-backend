@@ -18,10 +18,21 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 | `JWT_EXPIRATION_MINUTES` | No | Defaults to 60 |
 | `JWT_ISSUER` | No | Defaults to `orvilo` |
 | `JWT_AUDIENCE` | No | Defaults to `orvilo-workspace` |
+| `PLATFORM_ADMIN_MFA_SEEDS` | For platform admin login | Secret JSON object mapping each platform admin’s user UUID to their unique Base32 authenticator seed |
 
 Workspace tokens issued before the issuer, audience and session ID rollout require a fresh login. Keep the signing secret, issuer and audience consistent across instances of the same environment. Deploy the backend migration and logout endpoint before the workspace frontend.
 
 Do not commit production secrets or place them in frontend environment variables.
+
+## Platform administrator enrollment and recovery
+
+Use an authorized deployment operator with access to the secret manager and a verified channel to reach each administrator.
+
+1. Confirm the admin’s user UUID from the platform admin account record using authorized database access. Generate a unique seed from 20 bytes of cryptographically secure random data and encode it as 32 uppercase Base32 characters. Configure the authenticator account as time-based with SHA-1, six digits and a 30-second period. Transfer the enrollment seed only through the approved confidential channel.
+2. Save the UUID-to-seed JSON object as `PLATFORM_ADMIN_MFA_SEEDS` in the backend secret manager. On Azure, use an App Service Key Vault reference and managed identity. Keep the same enrollment configuration across instances of the same environment and use different seeds in staging and production. Never record the seed or its provisioning QR in Jira or build logs.
+3. Deploy the updated sign-in frontend before enabling backend enforcement. Apply the backend migration and bring all API instances onto the new configuration before directing administrators to sign in. If the first admin is still being bootstrapped, get its generated UUID through authorized database access before enrolling it. An admin without a configured seed cannot sign in.
+4. With a staging admin, verify that the password alone prompts for a code, a valid code opens the platform workspace, replay of that code fails, and routine restaurant staff sign in as before. Record sanitized results and confirm an enrolled backup admin can sign in.
+5. If an administrator loses their authenticator, verify their identity using the organization’s recovery procedure. Keep privileged access suspended during recovery. Have the deployment operator replace the seed with a fresh unique one and bring all instances onto the replacement. The new enrollment invalidates previous privileged JWTs. Verify the replacement code, reinstate access, and audit the reset without recording credential values. If the admin password may also be compromised, reset it during the same recovery.
 
 ## Render deployment (Neon PostgreSQL)
 
