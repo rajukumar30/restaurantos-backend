@@ -3,6 +3,9 @@ name: Deploy Krlio backend to Azure
 # Manual deployment until Azure OIDC and application settings are configured.
 on:
   workflow_dispatch:
+  push:
+    branches: [chore/bootstrap]
+    paths: [src/main/resources/db/migration/V1030__pickup_order_notes.sql]
 
 permissions:
   contents: read

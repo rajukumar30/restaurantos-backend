@@ -56,11 +56,11 @@ class PickupPostgresTest {
                 mock(TenantFeatureAccess.class), new ObjectMapper());
         Authentication auth = mock(Authentication.class);
         String token = suffix + suffix;
-        var request = new CheckoutRequest(List.of(new Choice(idli, 1), new Choice(chicken, 1)), "Test Guest", "+919876543210");
+        var request = new CheckoutRequest(List.of(new Choice(idli, 1), new Choice(chicken, 1)), "Test Guest", "+919876543210", "No chilli");
         assertThrows(ResponseStatusException.class, () -> tx.execute(s -> service.checkout(branch, token,
-                new CheckoutRequest(List.of(new Choice(soldOut, 1)), "Test Guest", "+919876543210"))));
+                new CheckoutRequest(List.of(new Choice(soldOut, 1)), "Test Guest", "+919876543210", "No chilli"))));
         assertThrows(ResponseStatusException.class, () -> tx.execute(s -> service.checkout(branch, token,
-                new CheckoutRequest(request.items(), " ", request.guestPhone()))));
+                new CheckoutRequest(request.items(), " ", request.guestPhone(), null))));
         Checkout checkout = tx.execute(s -> service.checkout(branch, token, request));
         assertEquals(18000L, checkout.amountPaise());
         assertEquals(checkout, tx.execute(s -> service.checkout(branch, token, request)));
@@ -77,6 +77,7 @@ class PickupPostgresTest {
         var paid = service.track(branch, token);
         assertNotNull(paid.pickupNumber());
         assertNull(paid.contact());
+        assertEquals("No chilli", service.queue(tenant, branch, auth).getFirst().notes());
         assertNull(service.queue(tenant, branch, auth).getFirst().contact());
         assertEquals(new Contact("Test Guest", "+919876543210"),
                 service.orders(tenant, branch, false, auth).getFirst().contact());

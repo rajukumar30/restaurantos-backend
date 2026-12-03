@@ -70,7 +70,7 @@ public class PickupService {
         }).toList();
         long amount = lines.stream().mapToLong(line -> line.unitPrice() * line.choice().quantity()).sum();
         UUID id = UUID.randomUUID();
-        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount, contact)) {
+        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount, contact, orderNotes(request))) {
             return checkoutResponse(dao.checkout(tokenHash, true), branch, cartHash, merchant, request);
         }
         lines.forEach(line -> dao.insertItem(id, line.item().id(), line.item().name(),
@@ -90,8 +90,12 @@ public class PickupService {
         if (merchant == null || !row.merchantKey().equals(merchant.keyId())) {
             throw error(HttpStatus.CONFLICT, "Payment settings changed. Contact the restaurant about this checkout.");
         }
-        dao.updateContact(row.id(), requireContact(request));
+        dao.updateGuestDetails(row.id(), requireContact(request), orderNotes(request));
         return new Checkout(merchant.keyId(), row.gatewayOrder(), row.amount(), false);
+    }
+
+    private static String orderNotes(CheckoutRequest request) {
+        return request.notes() == null || request.notes().isBlank() ? null : request.notes().strip();
     }
 
     private static Contact requireContact(CheckoutRequest request) {
