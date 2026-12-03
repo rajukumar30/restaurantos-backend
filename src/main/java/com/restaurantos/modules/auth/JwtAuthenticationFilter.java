@@ -37,18 +37,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             try {
                 Claims claims = jwtService.parse(header.substring(7));
                 UUID userId = UUID.fromString(claims.getSubject());
+                String uri = request.getRequestURI();
+                boolean platformRoute = uri.startsWith("/api/v1/platform/") || uri.equals("/api/v1/platform");
+                boolean active = platformRoute ? adminAccess.active(userId) : authDao.activeUser(userId);
+                if (!active) {
+                    SecurityContextHolder.clearContext();
+                    response.sendError(HttpServletResponse.SC_FORBIDDEN, "Account access revoked");
+                    return;
+                }
                 List<?> roles = claims.get("authorities", List.class);
                 var authorities = roles == null ? List.<SimpleGrantedAuthority>of() :
                     roles.stream().map(String::valueOf).map(SimpleGrantedAuthority::new).toList();
-                // Revalidate revoked platform accounts even when their signed JWT has not expired.
-                if (request.getRequestURI().startsWith("/api/v1/platform/")
-                    && !adminAccess.active(userId)) {
-                    SecurityContextHolder.clearContext();
-                    response.sendError(HttpServletResponse.SC_FORBIDDEN, "Platform administrator access revoked");
-                    return;
-                }
                 // Recheck operational staff access on every tenant API call, including existing JWTs.
-                String uri=request.getRequestURI();
                 java.util.regex.Matcher tenantPath=java.util.regex.Pattern
                     .compile("^/api/v1/tenants/([0-9a-fA-F-]{36})(?:/|$)").matcher(uri);
                 if(tenantPath.find() && !operationalAccess(userId,UUID.fromString(tenantPath.group(1)))){

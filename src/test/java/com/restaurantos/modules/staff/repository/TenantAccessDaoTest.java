@@ -17,7 +17,8 @@ class TenantAccessDaoTest {
         var sql = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(jdbc).queryForObject(sql.capture(),eq(Boolean.class),
             eq(tenant),eq(user),eq("staff:read"),isNull(),isNull());
-        assertTrue(sql.getValue().contains("CAST(? AS UUID) IS NOT NULL"));
+        assertTrue(sql.getValue().contains("CAST(? AS UUID) IS NULL"));
+        assertTrue(sql.getValue().contains("bu.status='ACTIVE'"));
         assertTrue(sql.getValue().contains("SELECT EXISTS"));
     }
 }

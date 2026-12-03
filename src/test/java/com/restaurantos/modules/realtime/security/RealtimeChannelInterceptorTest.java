@@ -10,8 +10,14 @@ import com.restaurantos.modules.service.repository.ServiceRequestDao;
 import io.jsonwebtoken.Claims;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.ExecutorSubscribableChannel;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import java.util.List;
@@ -30,6 +36,7 @@ class RealtimeChannelInterceptorTest {
     private final UUID user = UUID.randomUUID();
     private final UUID tenant = UUID.randomUUID();
     private final UUID branch = UUID.randomUUID();
+    private static final String SESSION_ID = "staff-session";
 
     @BeforeEach
     void setup() {
@@ -145,39 +152,106 @@ class RealtimeChannelInterceptorTest {
         assertThrows(SecurityException.class, () -> interceptor.preSend(message(headers), null));
     }
 
-    private org.springframework.messaging.Message<byte[]> outboundOrderEvent(long expiry) {
-        StompHeaderAccessor headers = StompHeaderAccessor.create(StompCommand.MESSAGE);
+    private void connectStaff(long expiry) {
+        interceptor.preSend(staffConnection(expiry), null);
+    }
+
+    private org.springframework.messaging.Message<byte[]> staffConnection(long expiry) {
+        if (expiry <= System.currentTimeMillis()) {
+            throw new IllegalArgumentException("Test connection must start with a valid token");
+        }
+        Claims claims = mock(Claims.class);
+        when(claims.getSubject()).thenReturn(user.toString());
+        when(claims.getExpiration()).thenReturn(new java.util.Date(expiry));
+        when(jwt.parse("staff-token")).thenReturn(claims);
+        StompHeaderAccessor headers = StompHeaderAccessor.create(StompCommand.CONNECT);
+        headers.setSessionId(SESSION_ID);
+        headers.setSessionAttributes(new java.util.HashMap<>());
+        headers.setNativeHeader("Authorization", "Bearer staff-token");
+        return message(headers);
+    }
+
+    private org.springframework.messaging.Message<byte[]> outboundOrderEvent() {
+        var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        headers.setSessionId(SESSION_ID);
         headers.setSubscriptionId("sub-1");
         headers.setDestination("/topic/tenants/" + tenant + "/branches/" + branch + "/orders");
-        headers.setUser(new UsernamePasswordAuthenticationToken(user, null, List.of()));
-        headers.setSessionAttributes(new java.util.HashMap<>(
-                java.util.Map.of("jwtExpiresAt", expiry)));
-        return message(headers);
+        return MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
     }
 
     @Test
     void dropsOutboundEventAfterAccountRevocation() {
+        connectStaff(System.currentTimeMillis() + 60000);
         when(access.activeBranchExists(tenant, branch)).thenReturn(true);
         when(access.hasPermission(user, tenant, branch, "orders:read")).thenReturn(true);
         when(features.enabled(tenant, "GUEST_ORDERING")).thenReturn(true);
-        assertNotNull(interceptor.authorizeOutbound(outboundOrderEvent(System.currentTimeMillis() + 60000)));
+        assertNotNull(interceptor.authorizeOutbound(outboundOrderEvent()));
         when(admins.active(user)).thenReturn(false);
-        assertNull(interceptor.authorizeOutbound(outboundOrderEvent(System.currentTimeMillis() + 60000)));
+        assertNull(interceptor.authorizeOutbound(outboundOrderEvent()));
     }
 
     @Test
     void dropsOutboundEventAfterPermissionRevocation() {
+        connectStaff(System.currentTimeMillis() + 60000);
         when(access.activeBranchExists(tenant, branch)).thenReturn(true);
         when(access.hasPermission(user, tenant, branch, "orders:read")).thenReturn(true);
         when(features.enabled(tenant, "GUEST_ORDERING")).thenReturn(true);
-        assertNotNull(interceptor.authorizeOutbound(outboundOrderEvent(System.currentTimeMillis() + 60000)));
+        assertNotNull(interceptor.authorizeOutbound(outboundOrderEvent()));
         when(access.hasPermission(user, tenant, branch, "orders:read")).thenReturn(false);
-        assertNull(interceptor.authorizeOutbound(outboundOrderEvent(System.currentTimeMillis() + 60000)));
+        assertNull(interceptor.authorizeOutbound(outboundOrderEvent()));
     }
 
     @Test
-    void dropsOutboundEventAfterJwtExpiry() {
-        assertNull(interceptor.authorizeOutbound(outboundOrderEvent(System.currentTimeMillis() - 1000)));
+    void dropsOutboundEventAfterDisconnect() {
+        connectStaff(System.currentTimeMillis() + 60000);
+        interceptor.disconnected(new org.springframework.web.socket.messaging.SessionDisconnectEvent(
+                this, outboundOrderEvent(), SESSION_ID, org.springframework.web.socket.CloseStatus.NORMAL));
+        assertNull(interceptor.authorizeOutbound(outboundOrderEvent()));
+    }
+
+    @Test
+    void realBrokerUsesRecipientSessionForDeliveryAndRevocation() {
+        var inbound = new ExecutorSubscribableChannel();
+        var outbound = new ExecutorSubscribableChannel();
+        var publications = new ExecutorSubscribableChannel();
+        inbound.addInterceptor(interceptor);
+        outbound.addInterceptor(new ChannelInterceptor() {
+            @Override
+            public org.springframework.messaging.Message<?> preSend(
+                    org.springframework.messaging.Message<?> message, org.springframework.messaging.MessageChannel channel) {
+                return interceptor.authorizeOutbound(message);
+            }
+        });
+        var deliveries = new java.util.ArrayList<org.springframework.messaging.Message<?>>();
+        outbound.subscribe(message -> {
+            if (SimpMessageHeaderAccessor.getMessageType(message.getHeaders()) == SimpMessageType.MESSAGE) {
+                deliveries.add(message);
+            }
+        });
+        var broker = new SimpleBrokerMessageHandler(inbound, outbound, publications, List.of("/topic/"));
+        broker.start();
+        try {
+            when(access.activeBranchExists(tenant, branch)).thenReturn(true);
+            when(access.hasPermission(user, tenant, branch, "orders:read")).thenReturn(true);
+            when(features.enabled(tenant, "GUEST_ORDERING")).thenReturn(true);
+            inbound.send(staffConnection(System.currentTimeMillis() + 60000));
+            String topic = "/topic/tenants/" + tenant + "/branches/" + branch + "/orders";
+            StompHeaderAccessor subscription = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+            subscription.setSessionId(SESSION_ID);
+            subscription.setSubscriptionId("sub-1");
+            subscription.setDestination(topic);
+            subscription.setUser(new UsernamePasswordAuthenticationToken(user, null, List.of()));
+            inbound.send(message(subscription));
+            var publisher = new SimpMessagingTemplate(publications);
+            publisher.convertAndSend(topic, "order event");
+            assertEquals(1, deliveries.size());
+
+            when(access.hasPermission(user, tenant, branch, "orders:read")).thenReturn(false);
+            publisher.convertAndSend(topic, "order event");
+            assertEquals(1, deliveries.size());
+        } finally {
+            broker.stop();
+        }
     }
 
     @Test

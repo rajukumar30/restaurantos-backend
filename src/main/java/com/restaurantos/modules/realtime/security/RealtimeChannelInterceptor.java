@@ -9,19 +9,25 @@ import com.restaurantos.modules.staff.repository.TenantAccessDao;
 import com.restaurantos.modules.orders.repository.OrderQueryDao;
 import com.restaurantos.modules.service.repository.ServiceRequestDao;
 import io.jsonwebtoken.JwtException;
+import org.springframework.context.event.EventListener;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
+import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -40,6 +46,9 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
     private final PlatformAdminAccessDao admins;
     private final TenantAccessDao access;
     private final TenantFeatureAccess features;
+    private final Map<String, ConnectedSession> sessions = new ConcurrentHashMap<>();
+
+    private record ConnectedSession(Principal principal, Map<String, Object> attributes) {}
 
     public RealtimeChannelInterceptor(JwtService jwt, AuthDao auth, PlatformAdminAccessDao admins,
                                       TenantAccessDao access, TenantFeatureAccess features, OrderQueryDao orders, ServiceRequestDao serviceRequests,DiningSessionService dining) {
@@ -58,13 +67,17 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
      * This does not close the socket; it prevents further delivery of protected events.
      */
     public Message<?> authorizeOutbound(Message<?> message) {
-        StompHeaderAccessor outbound = StompHeaderAccessor.wrap(message);
-        if (outbound.getCommand() != StompCommand.MESSAGE || outbound.getSubscriptionId() == null)
+        SimpMessageHeaderAccessor outbound = SimpMessageHeaderAccessor.wrap(message);
+        if (outbound.getMessageType() != SimpMessageType.MESSAGE)
             return message;
+        String sessionId = outbound.getSessionId();
+        ConnectedSession session = sessionId == null ? null : sessions.get(sessionId);
+        if (session == null || outbound.getSubscriptionId() == null)
+            return null;
         StompHeaderAccessor check = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         check.setDestination(outbound.getDestination());
-        check.setUser(outbound.getUser());
-        check.setSessionAttributes(outbound.getSessionAttributes());
+        check.setUser(session.principal());
+        check.setSessionAttributes(session.attributes());
         check.setLeaveMutable(true);
         try {
             preSend(org.springframework.messaging.support.MessageBuilder.createMessage(
@@ -75,6 +88,11 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
         }
     }
 
+    @EventListener
+    public void disconnected(SessionDisconnectEvent event) {
+        sessions.remove(event.getSessionId());
+    }
+
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
         StompHeaderAccessor headers = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
@@ -82,26 +100,37 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
         StompCommand command = headers.getCommand();
         if (command == null) return message;
         if (command == StompCommand.CONNECT) {
+            String sessionId = headers.getSessionId();
+            if (sessionId == null || headers.getSessionAttributes() == null)
+                throw new SecurityException("Session unavailable");
             String bearer = headers.getFirstNativeHeader("Authorization");
             if (bearer == null || !bearer.startsWith("Bearer ")) {
                 String guestQr = headers.getFirstNativeHeader("X-Guest-QR");
                 if (guestQr == null || guestQr.isBlank() || guestQr.length() > 256)
                     throw new SecurityException("Authentication required");
-                if (headers.getSessionAttributes() == null) throw new SecurityException("Session unavailable");
                 headers.getSessionAttributes().put("guestQr", guestQr);
-                String session=headers.getFirstNativeHeader("X-Dining-Session");if(session!=null&&session.length()==64)headers.getSessionAttributes().put("diningSession",session);
+                String proof = headers.getFirstNativeHeader("X-Dining-Session");
+                Map<String, Object> guestAttributes = Map.of("guestQr", guestQr);
+                if (proof != null && proof.length() == 64) {
+                    headers.getSessionAttributes().put("diningSession", proof);
+                    guestAttributes = Map.of("guestQr", guestQr, "diningSession", proof);
+                }
+                sessions.put(sessionId, new ConnectedSession(null, guestAttributes));
                 return message;
             }
             try {
-                UUID userId = UUID.fromString(jwt.parse(bearer.substring(7)).getSubject());
+                var claims = jwt.parse(bearer.substring(7));
+                UUID userId = UUID.fromString(claims.getSubject());
                 if (!admins.active(userId) && auth.activeMemberships(userId).isEmpty())
                     throw new SecurityException("Account access revoked");
-                Date expiration = jwt.parse(bearer.substring(7)).getExpiration();
+                Date expiration = claims.getExpiration();
                 if (expiration == null || !expiration.toInstant().isAfter(Instant.now()))
                     throw new SecurityException("Expired credentials");
-                if (headers.getSessionAttributes() != null)
-                    headers.getSessionAttributes().put("jwtExpiresAt", expiration.toInstant().toEpochMilli());
-                headers.setUser(new UsernamePasswordAuthenticationToken(userId, null, List.of()));
+                long expiresAt = expiration.getTime();
+                headers.getSessionAttributes().put("jwtExpiresAt", expiresAt);
+                var principal = new UsernamePasswordAuthenticationToken(userId, null, List.of());
+                headers.setUser(principal);
+                sessions.put(sessionId, new ConnectedSession(principal, Map.of("jwtExpiresAt", expiresAt)));
             } catch (JwtException | IllegalArgumentException e) {
                 throw new SecurityException("Invalid or expired credentials");
             }

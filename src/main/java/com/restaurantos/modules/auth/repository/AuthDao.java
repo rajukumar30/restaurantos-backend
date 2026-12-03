@@ -17,6 +17,10 @@ public class AuthDao {
   Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM platform_admins WHERE user_id=? AND status='ACTIVE'",Integer.class,userId);
   return count!=null&&count>0;
  }
+ public boolean activeUser(UUID userId){
+  return Boolean.TRUE.equals(jdbc.queryForObject(
+   "SELECT EXISTS(SELECT 1 FROM app_users WHERE id=? AND status='ACTIVE')",Boolean.class,userId));
+ }
  public List<String> roleKeys(UUID userId,UUID tenantId){
   return jdbc.query("""
    SELECT DISTINCT r.role_key FROM tenant_users tu
@@ -49,6 +53,7 @@ public class AuthDao {
    SELECT tu.tenant_id,t.name AS tenant_name,
           string_agg(DISTINCT r.display_name,', ' ORDER BY r.display_name) AS role_names
    FROM tenant_users tu
+   JOIN app_users u ON u.id=tu.user_id AND u.status='ACTIVE'
    JOIN tenants t ON t.id=tu.tenant_id AND t.status='ACTIVE'
    LEFT JOIN user_roles ur ON ur.tenant_id=tu.tenant_id AND ur.tenant_user_id=tu.id
    LEFT JOIN roles r ON r.id=ur.role_id
