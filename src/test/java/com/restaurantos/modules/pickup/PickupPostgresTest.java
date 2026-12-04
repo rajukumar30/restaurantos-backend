@@ -91,8 +91,10 @@ class PickupPostgresTest {
                 merchant.keyId(), 100, legacyContact, null));
         assertEquals("Legacy Guest", jdbc.queryForObject("SELECT guest_name FROM pickup_orders WHERE id=?",
                 String.class, legacyId));
-        assertEquals(1, tx.execute(s -> dao.backfillContacts(100)));
-        assertEquals(0, tx.execute(s -> dao.backfillContacts(100)));
+        int migrated = tx.execute(s -> dao.backfillContacts(100));
+        int retried = tx.execute(s -> dao.backfillContacts(100));
+        assertEquals(1, migrated);
+        assertEquals(0, retried);
         assertNull(jdbc.queryForObject("SELECT guest_name FROM pickup_orders WHERE id=?", String.class, legacyId));
         assertEquals(legacyContact, encryption.decrypt(tenant, branch, legacyId, jdbc.queryForObject(
                 "SELECT guest_contact_ciphertext FROM pickup_orders WHERE id=?", String.class, legacyId)));
