@@ -61,7 +61,8 @@ public class PlatformInvoiceScheduler {
                 issued++;
             }catch(Exception ex) {
                 failed++;
-                log.warn("Automatic invoice issuance failed for subscription {}: {}",subscriptionId,ex.toString());
+                log.warn("Automatic invoice issuance failed subscriptionId={} errorType={}",
+                    subscriptionId, ex.getClass().getSimpleName());
             }
         }
         log.info("Invoice scheduler completed for {}: issued/reused={}, failed={}",today,issued,failed);

@@ -3,6 +3,7 @@ package com.restaurantos.modules.orders.service.impl;
 import com.restaurantos.modules.orders.repository.BillReceiptDao;
 import com.restaurantos.modules.orders.repository.BillReceiptDao.ReceiptData;
 import com.restaurantos.modules.staff.TenantAccessService;
+import com.restaurantos.modules.staff.repository.TenantAccessDao;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -21,6 +22,22 @@ class BillReceiptServiceImplTest {
         new BillReceiptServiceImpl(dao,renderer,access,"https://example.com/");
     private final UUID tenant = UUID.randomUUID(), visit = UUID.randomUUID(), branch = UUID.randomUUID();
     private final UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(UUID.randomUUID(),null);
+
+    @Test void deniesReceiptExportWithoutPaymentPermissionInRequestedBranch() {
+        TenantAccessDao permissions = mock(TenantAccessDao.class);
+        BillReceiptServiceImpl scopedService = new BillReceiptServiceImpl(dao, renderer,
+            new TenantAccessService(permissions), "https://example.com");
+        UUID allowedBranch = UUID.randomUUID();
+        UUID user = (UUID) auth.getPrincipal();
+        when(permissions.hasPermission(user, tenant, allowedBranch, "payments:read")).thenReturn(true);
+        when(permissions.hasPermission(user, tenant, branch, "orders:read")).thenReturn(true);
+
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+            () -> scopedService.issue(tenant, visit, branch, auth)).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, assertThrows(ResponseStatusException.class,
+            () -> scopedService.issue(tenant, visit, allowedBranch, null)).getStatusCode());
+        verifyNoInteractions(dao, renderer);
+    }
 
     @Test void cannotIssueWithoutPayment() {
         when(dao.lockVisitStatus(tenant,visit,branch)).thenReturn("PAID");

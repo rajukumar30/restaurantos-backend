@@ -68,6 +68,13 @@ Store the `PICKUP_CONTACT_KEYS` JSON in a managed secret store. In Azure, resolv
 4. Confirm the source key count reaches zero, review unexpected key IDs, then disable the rotation schedule. Keep the previous key recoverable for as long as a retained backup or recovery copy can still contain ciphertext written with it.
 5. Rehearse recovery using an isolated database restore and the matching key IDs from the managed store. Verify both authorized reads and rejection when a required historical key is unavailable. Keep the recovered key available only to the authorized recovery environment. Record the result with the data and backup owners before retiring a previous key or managed secret version.
 
+## Protect logs, exports and recovery copies
+
+- Log timing, status, route templates and fixed error categories. Keep raw request paths, contact details, payment references, authorization headers, bodies and exception messages out of platform collectors. Review Azure, Vercel and database collectors before release because repository tests verify application logging.
+- Staff can issue receipt PDF links only for paid bills in a branch they can access with `payments:read`. The platform audit CSV uses the platform-admin API and exports the current restaurant filter and page. It contains restaurant-level events. Treat downloaded receipts and audit CSVs as restricted files and remove temporary copies after use.
+- The manual database migration keeps its temporary dump in a private directory inside the container, removes it on exit and avoids uploading it as an artifact. Limit access to migration secrets and provider backups to authorized recovery operators. Record the provider's backup retention, access grants and expiry behavior before rollout. Older snapshots may contain contact data from before encryption was enabled.
+- Backend CI rehearses dump permissions, restore and deletion replay with synthetic records in disposable databases. For a managed recovery, restore to an isolated target with access restricted to recovery operators, confirm roles and any historical encryption keys, and reapply deletions recorded after the snapshot before reconnecting traffic. Remove temporary dumps and targets after verification. Record the managed restore time, the latest restored transaction and the deletion and expiry checks.
+
 ## Verify transport settings before a release
 
 - Open the deployed frontend and API health route over HTTPS. Verify the frontend sends API traffic to the intended environment over HTTPS. Confirm the Azure backend has **HTTPS Only** on and a minimum inbound TLS version of 1.2 or higher.

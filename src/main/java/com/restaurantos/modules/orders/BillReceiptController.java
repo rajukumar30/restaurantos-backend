@@ -14,10 +14,11 @@ public class BillReceiptController {
     public BillReceiptController(BillReceiptService service) { this.service = service; }
 
     @PostMapping("/api/v1/tenants/{tenantId}/bills/{visitId}/receipt-link")
-    public ApiResponse<ReceiptLink> issue(@PathVariable UUID tenantId, @PathVariable UUID visitId,
-                                          @RequestParam UUID branchId, Authentication authentication) {
-        return ApiResponse.success("Secure receipt link created",
-            service.issue(tenantId, visitId, branchId, authentication));
+    public ResponseEntity<ApiResponse<ReceiptLink>> issue(@PathVariable UUID tenantId, @PathVariable UUID visitId,
+                                                           @RequestParam UUID branchId, Authentication authentication) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(ApiResponse.success("Secure receipt link created",
+                service.issue(tenantId, visitId, branchId, authentication)));
     }
 
     @GetMapping(value="/api/v1/public/receipts/{token}.pdf", produces=MediaType.APPLICATION_PDF_VALUE)

@@ -70,7 +70,8 @@ public class RealtimeEventPublisherImpl implements RealtimeEventPublisher {
                     }
                 } catch (RuntimeException ex) {
                     // The database has committed; do not turn a successful mutation into an HTTP error.
-                    log.error("Realtime delivery failed for event {} on topic {}", event.eventId(), topic, ex);
+                    log.error("Realtime delivery failed eventId={} topic={} errorType={}",
+                        event.eventId(), topic, ex.getClass().getSimpleName());
                 }
             }
         });
