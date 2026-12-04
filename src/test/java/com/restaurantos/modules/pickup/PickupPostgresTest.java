@@ -99,7 +99,7 @@ class PickupPostgresTest {
         return jdbc.queryForObject("SELECT guest_contact_ciphertext FROM pickup_orders WHERE id=?", String.class, id);
     }
 
-    @Test void releasesOnlyVerifiedPaymentAndAllowsPartialCollection() {
+    @Test void releasesOnlyVerifiedPaymentAndAllowsPartialCollection() throws Exception {
         var source = new DriverManagerDataSource(System.getenv("ORVILO_TEST_DATABASE"), "orvilo", "test");
         var jdbc = new JdbcTemplate(source);
         var transactions = new DataSourceTransactionManager(source);
@@ -193,12 +193,34 @@ class PickupPostgresTest {
         assertNull(service.track(branch, token).pickupNumber());
         assertThrows(ResponseStatusException.class, () -> service.webhook(branch, captured(suffix, 18000), "invalid"));
         service.webhook(branch, captured(suffix, 17999), "verified");
-        service.webhook(branch, new String(captured(suffix, 18000), java.nio.charset.StandardCharsets.UTF_8)
-                .replace("\"INR\"", "\"USD\"").getBytes(java.nio.charset.StandardCharsets.UTF_8), "verified");
+        service.webhook(branch, new String(captured(suffix, 18000), StandardCharsets.UTF_8)
+                .replace("\"INR\"", "\"USD\"").getBytes(StandardCharsets.UTF_8), "verified");
+        service.webhook(branch, captured(suffix, 17999), "verified");
         assertTrue(service.queue(tenant, branch, auth).isEmpty());
+        assertEquals(List.of("pay_" + suffix), service.paymentReview(tenant, branch, auth).stream()
+                .map(PaymentReview::paymentId).toList());
+        assertThrows(ResponseStatusException.class, () -> service.paymentReview(tenant, branch, kitchen));
+        assertThrows(ResponseStatusException.class, () -> service.paymentReview(UUID.randomUUID(), branch, auth));
 
-        service.webhook(branch, captured(suffix, 18000), "verified");
-        var paid = service.track(branch, token);
+        var payment = json.readTree(captured(suffix, 18000)).path("payload").path("payment").path("entity");
+        var failedPayment = payment.deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) failedPayment).put("status", "failed");
+        when(gateway.orderPayments(merchant, checkout.gatewayOrderId()))
+                .thenReturn(json.createArrayNode().add(failedPayment))
+                .thenReturn(json.createArrayNode().add(failedPayment).add(payment));
+        assertNull(service.verify(branch, token, null).paidAt());
+        assertNull(service.verify(branch, token, null).paidAt());
+        verify(gateway, times(1)).orderPayments(merchant, checkout.gatewayOrderId());
+        jdbc.update("""
+                UPDATE pickup_payment_attempts SET last_reconciled_at=NOW() - INTERVAL '31 seconds' WHERE order_id=?
+                """, orderId);
+
+        // The guest device lost the callback and checks by its saved checkout token.
+        var paid = service.verify(branch, token, null);
+        assertTrue(service.paymentReview(tenant, branch, auth).isEmpty());
+        service.webhook(branch, new String(captured(suffix, 18000), StandardCharsets.UTF_8)
+                .replace("payment.captured", "payment.failed").getBytes(StandardCharsets.UTF_8), "verified");
+        assertEquals(paid.pickupNumber(), service.track(branch, token).pickupNumber());
         assertNotNull(paid.pickupNumber());
         assertNull(paid.contact());
         assertEquals("No chilli", service.queue(tenant, branch, auth).getFirst().notes());
@@ -251,7 +273,7 @@ class PickupPostgresTest {
         jdbc.update("""
                 INSERT INTO role_permissions(role_id,permission_id)
                 SELECT ?,id FROM permissions WHERE permission_key IN ('orders:read','kitchen:operate')
-                    OR (? AND permission_key='pickup:contact:read')
+                    OR (? AND permission_key IN ('pickup:contact:read','payments:read'))
                 """, roleId, contact);
         jdbc.update("INSERT INTO user_roles(tenant_id,tenant_user_id,role_id,branch_id) VALUES(?,?,?,?)",
                 tenant, membership, roleId, contact ? null : branch);

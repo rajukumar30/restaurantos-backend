@@ -35,7 +35,7 @@ public class PickupController {
 
     @PostMapping("/public/pickup/{branch}/verify")
     ApiResponse<Order> verify(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
-                              @RequestParam String paymentId, HttpServletRequest http) {
+                              @RequestParam(required = false) String paymentId, HttpServletRequest http) {
         limit.check(http.getRemoteAddr());
         return ApiResponse.success("Pickup payment status", service.verify(branch, token, paymentId));
     }
@@ -77,6 +77,12 @@ public class PickupController {
     ApiResponse<List<Order>> orders(@PathVariable UUID tenant, @PathVariable UUID branch,
                                     @RequestParam(defaultValue = "false") boolean collected, Authentication auth) {
         return ApiResponse.success("Pickup orders", service.orders(tenant, branch, collected, auth));
+    }
+
+    @GetMapping("/tenants/{tenant}/branches/{branch}/pickup/payment-review")
+    ApiResponse<List<PaymentReview>> paymentReview(@PathVariable UUID tenant, @PathVariable UUID branch,
+                                                   Authentication auth) {
+        return ApiResponse.success("Pickup payment review", service.paymentReview(tenant, branch, auth));
     }
 
     @PatchMapping("/tenants/{tenant}/branches/{branch}/pickup/items/{item}")

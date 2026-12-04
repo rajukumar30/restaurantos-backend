@@ -95,6 +95,20 @@ public class PickupGateway {
         }
     }
 
+    JsonNode orderPayments(Merchant merchant, String orderId) {
+        try {
+            var response = client.get().uri("/orders/{orderId}/payments", orderId)
+                    .headers(headers -> headers.setBasicAuth(merchant.keyId(), merchant.keySecret()))
+                    .retrieve().body(JsonNode.class);
+            if (response == null || !response.path("items").isArray()) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not verify payment yet.");
+            }
+            return response.path("items");
+        } catch (RestClientException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not verify payment yet.");
+        }
+    }
+
     boolean validWebhook(Merchant merchant, byte[] body, String signature) {
         if (signature == null || !signature.matches("[0-9a-fA-F]{64}")) return false;
         try {

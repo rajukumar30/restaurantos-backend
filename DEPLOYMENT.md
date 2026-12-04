@@ -163,6 +163,11 @@ Pickup checkout persists the cart snapshot, amount in paise, currency and paymen
 
 Before rollout, use the approved Razorpay test merchant to verify one successful attempt, one lost-response retry, and a changed cart. Compare the receipt and amount in Razorpay with Orvilo, then confirm one pickup number and one kitchen ticket after payment verification.
 
+The guest’s saved pickup token can check payment status after a refresh or reconnect. Server-side recovery looks up payments for the bound Razorpay order and checks the stored amount and currency before marking it paid. PostgreSQL limits provider lookups without a payment ID to one per checkout every 30 seconds. The standard tracking poll reads local state.
+
+In Self-service setup, users with branch payment-read permission can review the latest 50 unmatched captured payments. Compare the two references in the configured branch merchant account. A later matching capture clears the review entry. If a capture remains unmatched, hand it to the approved finance owner under PAY-01 and retain only reference, amount, currency and outcome in support records. Before rollout, verify webhook delivery and replay on the test merchant, then disconnect the guest device after payment and confirm that reopening the page recovers the original pickup number.
+
+
 Enable automatic payment capture and subscribe the merchant webhook to `payment.captured` at `https://<backend>/api/v1/public/pickup/<branch-uuid>/webhook`. When multiple branches use the same merchant account, register each branch endpoint with its configured signing secret. The API matches each captured payment to its checkout branch, merchant, gateway order, currency, and amount.
 
 From **Owner → Self-service setup**, select the branch, start branch ordering, and download the QR code. Staff use **Pickup orders** to mark items ready and collected. The pickup display shows numbers with ready items and omits order details. Keep the original credentials and webhook working until existing checkouts have been reconciled before rotating a merchant account.

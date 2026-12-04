@@ -19,5 +19,7 @@ public final class PickupDto {
     public record Order(UUID id, String pickupNumber, long amountPaise, Instant paidAt, List<Item> items, String notes,
                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Contact contact) {}
     public record Checkout(String keyId, String gatewayOrderId, long amountPaise, boolean paid) {}
+    public record PaymentReview(String paymentId, String gatewayOrderId, long amountPaise,
+                                String currency, Instant observedAt) {}
     public record Settings(boolean enabled, boolean paymentsConfigured) {}
 }

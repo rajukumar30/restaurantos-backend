@@ -153,34 +153,68 @@ public class PickupService {
     }
 
     Order verify(UUID branch, String token, String paymentId) {
-        String tokenHash = tokenHash(token);
-        var checkout = dao.checkout(tokenHash, false);
+        var checkout = dao.checkout(tokenHash(token), false);
         if (checkout == null || !checkout.branchId().equals(branch)) {
             throw error(HttpStatus.NOT_FOUND, "Pickup checkout not found.");
         }
         if (checkout.paid()) return track(branch, token);
-        if (!paymentId.matches("pay_[A-Za-z0-9]{1,64}")) {
+        if (paymentId != null && !paymentId.matches("pay_[A-Za-z0-9]{1,64}")) {
             throw error(HttpStatus.BAD_REQUEST, "Invalid payment reference.");
         }
         var merchant = gateway.merchant(branch);
         if (merchant != null && checkout.merchantKey().equals(merchant.keyId())) {
-            var payment = gateway.payment(merchant, paymentId);
-            if (payment != null && paymentId.equals(payment.path("id").asText())
-                    && Objects.equals(checkout.gatewayOrder(), payment.path("order_id").asText())) {
-                recordCaptured(branch, merchant, payment);
+            if (paymentId == null) {
+                reconcile(branch, merchant, checkout);
+            } else if (checkout.gatewayOrder() != null) {
+                var payment = gateway.payment(merchant, paymentId);
+                if (payment != null && paymentId.equals(payment.path("id").asText())
+                        && checkout.gatewayOrder().equals(payment.path("order_id").asText())) {
+                    recordCaptured(branch, merchant, payment);
+                }
             }
         }
         return track(branch, token);
     }
 
+    private void reconcile(UUID branch, PickupGateway.Merchant merchant, PickupDao.CheckoutRow checkout) {
+        // Coordinate browser refreshes and reconnects across application instances.
+        if (!dao.claimReconciliation(checkout.id())) return;
+        String providerOrder = checkout.gatewayOrder();
+        if (providerOrder == null) {
+            providerOrder = gateway.findOrder(merchant, checkout.id(), checkout.amount(), checkout.currency());
+            if (providerOrder == null) return;
+            String recovered = providerOrder;
+            checkoutTransaction.executeWithoutResult(status -> dao.attachGateway(checkout.id(), recovered));
+        }
+        var payments = gateway.orderPayments(merchant, providerOrder);
+        for (JsonNode payment : payments) {
+            if (providerOrder.equals(payment.path("order_id").asText())) {
+                recordCaptured(branch, merchant, payment);
+            }
+        }
+    }
+
     private void recordCaptured(UUID branch, PickupGateway.Merchant merchant, JsonNode payment) {
         String order = payment.path("order_id").asText();
         String id = payment.path("id").asText();
-        long amount = payment.path("amount").asLong(-1);
-        if ("captured".equals(payment.path("status").asText()) && "INR".equals(payment.path("currency").asText())
-                && amount > 0 && order.matches("order_[A-Za-z0-9]+") && id.matches("pay_[A-Za-z0-9]+")) {
-            dao.capture(branch, merchant.keyId(), order, id, amount, payment.path("currency").asText());
+        String currency = payment.path("currency").asText();
+        var amountNode = payment.path("amount");
+        if (!"captured".equals(payment.path("status").asText()) || !currency.matches("[A-Z]{3}")
+                || !order.matches("order_[A-Za-z0-9]{1,64}") || !id.matches("pay_[A-Za-z0-9]{1,64}")
+                || !amountNode.isIntegralNumber() || !amountNode.canConvertToLong() || amountNode.asLong() <= 0) {
+            return;
         }
+        long amount = amountNode.asLong();
+        checkoutTransaction.executeWithoutResult(status -> {
+            dao.capture(branch, merchant.keyId(), order, id, amount, currency);
+            dao.recordCaptureCheck(branch, merchant.keyId(), order, id, amount, currency);
+        });
+    }
+
+    List<PaymentReview> paymentReview(UUID tenant, UUID branch, Authentication auth) {
+        access.requirePermission(auth, tenant, branch, "payments:read");
+        access.requireBranchInTenant(tenant, branch);
+        return dao.paymentReview(tenant, branch);
     }
 
     Order track(UUID branch, String token) {

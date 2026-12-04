@@ -3,6 +3,7 @@ package com.restaurantos.modules.pickup;
 import com.restaurantos.modules.pickup.PickupDto.Contact;
 import com.restaurantos.modules.pickup.PickupDto.Item;
 import com.restaurantos.modules.pickup.PickupDto.Order;
+import com.restaurantos.modules.pickup.PickupDto.PaymentReview;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -145,12 +146,44 @@ class PickupDao {
         }
     }
 
+    boolean claimReconciliation(UUID order) {
+        return jdbc.update("""
+                UPDATE pickup_payment_attempts SET last_reconciled_at=NOW()
+                WHERE order_id=? AND submitted_at IS NOT NULL
+                    AND (last_reconciled_at IS NULL OR last_reconciled_at <= NOW() - INTERVAL '30 seconds')
+                """, order) == 1;
+    }
+
     void capture(UUID branch, String key, String order, String payment, long amount, String currency) {
         jdbc.update("""
                 UPDATE pickup_orders SET gateway_payment_id=?, paid_at=now(), pickup_number=nextval('pickup_number_seq')
                 WHERE branch_id=? AND merchant_key_id=? AND gateway_order_id=? AND amount_paise=?
                     AND currency=? AND paid_at IS NULL
-                """, payment, branch, key, order, amount, currency);
+                    AND NOT EXISTS (SELECT 1 FROM pickup_orders used WHERE used.gateway_payment_id=?)
+                """, payment, branch, key, order, amount, currency, payment);
+    }
+
+    void recordCaptureCheck(UUID branch, String key, String order, String payment, long amount, String currency) {
+        jdbc.update("""
+                INSERT INTO pickup_capture_checks(branch_id,gateway_payment_id,gateway_order_id,amount_paise,currency,matched)
+                SELECT ?,?,?,?,?,
+                    EXISTS (SELECT 1 FROM pickup_orders WHERE branch_id=? AND merchant_key_id=?
+                        AND gateway_order_id=? AND gateway_payment_id=? AND amount_paise=? AND currency=?)
+                ON CONFLICT (branch_id,gateway_payment_id) DO UPDATE
+                    SET matched=EXCLUDED.matched, gateway_order_id=EXCLUDED.gateway_order_id,
+                        amount_paise=EXCLUDED.amount_paise, currency=EXCLUDED.currency
+                    WHERE NOT pickup_capture_checks.matched AND EXCLUDED.matched
+                """, branch, payment, order, amount, currency, branch, key, order, payment, amount, currency);
+    }
+
+    List<PaymentReview> paymentReview(UUID tenant, UUID branch) {
+        return jdbc.query("""
+                SELECT c.gateway_payment_id,c.gateway_order_id,c.amount_paise,c.currency,c.observed_at
+                FROM pickup_capture_checks c JOIN branches b ON b.id=c.branch_id
+                WHERE b.tenant_id=? AND c.branch_id=? AND NOT c.matched
+                ORDER BY c.observed_at DESC, c.gateway_payment_id LIMIT 50
+                """, (rs, row) -> new PaymentReview(rs.getString(1),rs.getString(2),rs.getLong(3),
+                        rs.getString(4), rs.getTimestamp(5).toInstant()), tenant, branch);
     }
 
     Order tracking(UUID branch, String tokenHash) {
