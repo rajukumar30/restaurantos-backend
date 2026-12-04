@@ -22,6 +22,10 @@ public class GuestCustomerHistoryDao {
    """,Integer.class,tenantId,phone);
   return count==null?0:count;
  }
+ public void lockChallengeRequests(UUID tenantId,String phone){
+  jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
+   (rs,i)->rs.getObject(1), tenantId + ":" + phone);
+ }
  public void consumePrior(UUID tenantId,String phone){
   jdbc.update("""
    UPDATE guest_otp_challenges SET consumed_at=NOW()

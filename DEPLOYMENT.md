@@ -19,6 +19,7 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 | `JWT_ISSUER` | No | Defaults to `orvilo` |
 | `JWT_AUDIENCE` | No | Defaults to `orvilo-workspace` |
 | `PLATFORM_ADMIN_MFA_SEEDS` | For platform admin login | Secret JSON object mapping each platform admin’s user UUID to their unique Base32 authenticator seed |
+| `GUEST_DEMO_OTP_ENABLED` | No | Defaults to false. Only for an isolated local development environment. Keep false on hosted deployments. |
 | `PICKUP_CONTACT_KEYS` | Before encrypted pickup writes | Secret JSON object mapping key IDs to Base64-encoded 32-byte AES keys. Supply all keys needed to read existing ciphertext. |
 | `PICKUP_CONTACT_WRITE_KEY` | To enable encrypted pickup writes | Key ID present in `PICKUP_CONTACT_KEYS`. Leave blank during the initial compatibility deployment. |
 | `PICKUP_CONTACT_BACKFILL_CRON` | To migrate historical contacts | Spring cron in UTC. Defaults to disabled. Enable only when every instance can read ciphertext and has the active write key. |
@@ -28,6 +29,12 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 Workspace tokens issued before the issuer, audience and session ID rollout require a fresh login. Keep the signing secret, issuer and audience consistent across instances of the same environment. Deploy the backend migration and logout endpoint before the workspace frontend.
 
 Do not commit production secrets or place them in frontend environment variables.
+
+## Guest demo verification and password hashing
+
+- Guest demo OTP issuance, verification and history access require the `local` profile and `GUEST_DEMO_OTP_ENABLED=true`. They are disabled by default and blocked when any of `prod`, `production`, or `staging` is active. Keep the flag off for hosted deployments. Guest history needs a real verification provider before it is offered to live users.
+- Local demo challenges expire after five minutes. A wrong code consumes an attempt, up to five attempts per challenge. Issuance is limited to three challenges per phone number and tenant per hour. A verified challenge is consumed once. PostgreSQL stores the SHA-256 verifier of the random guest session token, scoped to the tenant and subject to expiry.
+- Staff and administrator password storage uses bcrypt cost 10. A single-thread Java 21 run with six warm-up pairs and 25 measured pairs gave hash p50/p95 of 90.8/114.9 ms and verify p50/p95 of 94.9/106.9 ms. These timings are from the development runner. Measure login latency under representative load on the release environment before increasing the work factor.
 
 ## Roll out pickup contact encryption
 
