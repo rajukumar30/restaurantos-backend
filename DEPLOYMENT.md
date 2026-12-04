@@ -200,3 +200,10 @@ Change one cart price and mark another dish sold out before confirming a fresh o
 - Open the public menu for a table-service branch. Scan a table QR and verify the active visit, request water, and accept or complete the request in the staff workspace. Open the current visit bill. After closing the visit, verify a new party does not see the earlier request.
 - Open the public menu for an enabled self-service branch. Select **Order and pay**, complete a test-mode payment, and check tracking through counter collection. Confirm the guest navigation has no Service tab.
 - Confirm the branch's self-service menu is unavailable in table-service mode. Confirm table assistance and visit billing reject requests for a restaurant in self-service mode.
+
+### Self-service receipt recovery
+
+1. Start a self-service checkout in sandbox mode. Cancel or fail payment, then verify the kitchen queue stays empty and the guest has no pickup number.
+2. Confirm a test payment and open the order details from **Orders**. Record the pickup number, item amounts and paid total.
+3. Reload the details page in the same browser. Interrupt the network after the details load and reconnect. Check that the page resumes updates and shows the same number and receipt.
+4. Mark one item ready and collected while another is preparing. After both are collected, reload and check the final status and receipt total.

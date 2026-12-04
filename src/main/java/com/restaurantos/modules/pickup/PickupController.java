@@ -7,7 +7,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -34,15 +36,19 @@ public class PickupController {
     }
 
     @PostMapping("/public/pickup/{branch}/verify")
-    ApiResponse<Order> verify(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
+    ResponseEntity<ApiResponse<Order>> verify(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
                               @RequestParam(required = false) String paymentId, HttpServletRequest http) {
         limit.check(http.getRemoteAddr());
-        return ApiResponse.success("Pickup payment status", service.verify(branch, token, paymentId));
+        return privateOrder("Pickup payment status", service.verify(branch, token, paymentId));
     }
 
     @GetMapping("/public/pickup/{branch}/tracking")
-    ApiResponse<Order> tracking(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token) {
-        return ApiResponse.success("Pickup details", service.track(branch, token));
+    ResponseEntity<ApiResponse<Order>> tracking(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token) {
+        return privateOrder("Pickup details", service.track(branch, token));
+    }
+
+    private ResponseEntity<ApiResponse<Order>> privateOrder(String message, Order order) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success(message, order));
     }
 
     @GetMapping("/public/pickup/{branch}/board")

@@ -212,7 +212,10 @@ class PickupPostgresTest {
         assertTrue(service.queue(tenant, branch, auth).isEmpty());
         assertTrue(service.orders(tenant, branch, false, auth).isEmpty());
         assertTrue(service.orders(tenant, branch, true, auth).isEmpty());
-        assertNull(service.track(branch, token).pickupNumber());
+        String trackingPath = "/api/v1/public/pickup/" + branch + "/tracking";
+        mvc.perform(get(trackingPath).header("X-Pickup-Token", token))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.pickupNumber").doesNotExist());
         assertThrows(ResponseStatusException.class, () -> service.webhook(branch, captured(suffix, 18000), "invalid"));
         service.webhook(branch, captured(suffix, 17999), "verified");
         service.webhook(branch, new String(captured(suffix, 18000), StandardCharsets.UTF_8)
@@ -244,6 +247,16 @@ class PickupPostgresTest {
                 .replace("payment.captured", "payment.failed").getBytes(StandardCharsets.UTF_8), "verified");
         assertEquals(paid.pickupNumber(), service.track(branch, token).pickupNumber());
         assertNotNull(paid.pickupNumber());
+        mvc.perform(get(trackingPath).header("X-Pickup-Token", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(orderId.toString()))
+                .andExpect(jsonPath("$.data.pickupNumber").value(paid.pickupNumber()))
+                .andExpect(jsonPath("$.data.paidAt").isNotEmpty())
+                .andExpect(jsonPath("$.data.amountPaise").value(18000))
+                .andExpect(jsonPath("$.data.items[0].name").value("Idli"))
+                .andExpect(jsonPath("$.data.items[0].unitPricePaise").value(3000))
+                .andExpect(jsonPath("$.data.items[1].name").value("Chicken"))
+                .andExpect(jsonPath("$.data.items[1].unitPricePaise").value(15000))
+                .andExpect(jsonPath("$.data.contact").doesNotExist());
         assertNull(paid.contact());
         assertEquals("No chilli", service.queue(tenant, branch, auth).getFirst().notes());
         assertNull(service.queue(tenant, branch, auth).getFirst().contact());
@@ -279,6 +292,11 @@ class PickupPostgresTest {
         assertEquals(List.of("COLLECTED", "PREPARING"), service.track(branch, token).items().stream().map(Item::status).toList());
         service.advance(tenant, branch, slowItem, "READY", auth);
         service.advance(tenant, branch, slowItem, "COLLECTED", auth);
+        mvc.perform(get(trackingPath).header("X-Pickup-Token", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.pickupNumber").value(paid.pickupNumber()))
+                .andExpect(jsonPath("$.data.items[0].status").value("COLLECTED"))
+                .andExpect(jsonPath("$.data.items[1].status").value("COLLECTED"))
+                .andExpect(jsonPath("$.data.amountPaise").value(18000));
         assertTrue(service.queue(tenant, branch, auth).isEmpty());
         assertTrue(service.orders(tenant, branch, false, auth).isEmpty());
         assertEquals(List.of(paid.id()), service.orders(tenant, branch, true, auth).stream().map(Order::id).toList());
