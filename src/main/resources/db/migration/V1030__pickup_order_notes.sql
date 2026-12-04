@@ -1,0 +1,1 @@
+ALTER TABLE pickup_orders ADD COLUMN notes VARCHAR(500);
