@@ -49,3 +49,9 @@ restaurantos:
     admin-name: ${PLATFORM_ADMIN_NAME:Platform Administrator}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:https://restaurantos-frontend-git-5b3cfe-hypertextrjgmailcoms-projects.vercel.app}
+
+orvilo:
+  pickup:
+    contact-keys: ${PICKUP_CONTACT_KEYS:}
+    contact-write-key: ${PICKUP_CONTACT_WRITE_KEY:}
+    contact-backfill-cron: ${PICKUP_CONTACT_BACKFILL_CRON:-}

@@ -16,9 +16,14 @@ class PickupDao {
     record Branch(UUID tenantId, String slug, boolean enabled, boolean selfService) {}
     record CheckoutRow(UUID id, UUID branchId, String gatewayOrder, String merchantKey, long amount,
                        boolean paid, String cartHash) {}
+    private record LegacyContact(UUID id, UUID tenant, UUID branch, Contact contact) {}
     private final JdbcTemplate jdbc;
+    private final PickupContactEncryption encryption;
 
-    PickupDao(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    PickupDao(JdbcTemplate jdbc, PickupContactEncryption encryption) {
+        this.jdbc = jdbc;
+        this.encryption = encryption;
+    }
 
     Branch branch(UUID branch, boolean lock) {
         return jdbc.query("""
@@ -43,15 +48,41 @@ class PickupDao {
     }
 
     boolean insert(UUID id, UUID tenant, UUID branch, String tokenHash, String cartHash, String key, long amount, Contact contact, String notes) {
+        String stored = encryption.writesEncrypted() ? encryption.encrypt(tenant, branch, id, contact) : null;
         return jdbc.update("""
-                INSERT INTO pickup_orders(id, tenant_id, branch_id, guest_token_hash, cart_hash, merchant_key_id, amount_paise, guest_name, guest_phone, notes)
-                VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (guest_token_hash) DO NOTHING
-                """, id, tenant, branch, tokenHash, cartHash, key, amount, contact.name(), contact.phone(), notes) == 1;
+                INSERT INTO pickup_orders(id, tenant_id, branch_id, guest_token_hash, cart_hash, merchant_key_id,
+                    amount_paise, guest_name, guest_phone, guest_contact_ciphertext, notes)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (guest_token_hash) DO NOTHING
+                """, id, tenant, branch, tokenHash, cartHash, key, amount,
+                stored == null ? contact.name() : null, stored == null ? contact.phone() : null, stored, notes) == 1;
     }
 
-    void updateGuestDetails(UUID order, Contact contact, String notes) {
-        jdbc.update("UPDATE pickup_orders SET guest_name=?, guest_phone=?, notes=? WHERE id=? AND paid_at IS NULL",
-                contact.name(), contact.phone(), notes, order);
+    void updateGuestDetails(UUID tenant, UUID branch, UUID order, Contact contact, String notes) {
+        String stored = encryption.writesEncrypted() ? encryption.encrypt(tenant, branch, order, contact) : null;
+        int updated = jdbc.update("""
+                UPDATE pickup_orders SET guest_name=?, guest_phone=?, guest_contact_ciphertext=?, notes=?
+                WHERE tenant_id=? AND branch_id=? AND id=? AND paid_at IS NULL
+                AND (guest_contact_ciphertext IS NULL OR ?)
+                """, stored == null ? contact.name() : null, stored == null ? contact.phone() : null,
+                stored, notes, tenant, branch, order, stored != null);
+        if (updated != 1) throw new IllegalStateException("Pickup contact update is unavailable");
+    }
+
+    int backfillContacts(int limit) {
+        var rows = jdbc.query("""
+                SELECT id, tenant_id, branch_id, guest_name, guest_phone
+                FROM pickup_orders WHERE guest_contact_ciphertext IS NULL AND guest_name IS NOT NULL
+                ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED
+                """, (rs, n) -> new LegacyContact(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getObject(3, UUID.class), new Contact(rs.getString(4), rs.getString(5))), limit);
+        for (var row : rows) {
+            String stored = encryption.encrypt(row.tenant(), row.branch(), row.id(), row.contact());
+            jdbc.update("""
+                    UPDATE pickup_orders SET guest_contact_ciphertext=?, guest_name=NULL, guest_phone=NULL
+                    WHERE tenant_id=? AND branch_id=? AND id=? AND guest_contact_ciphertext IS NULL
+                    """, stored, row.tenant(), row.branch(), row.id());
+        }
+        return rows.size();
     }
 
     void insertItem(UUID order, UUID itemId, String name, int quantity, long unitPrice, int prepMinutes) {
@@ -74,32 +105,34 @@ class PickupDao {
 
     Order tracking(UUID branch, String tokenHash) {
         return jdbc.query("""
-                SELECT id, pickup_number, amount_paise, paid_at, notes, NULL AS guest_name, NULL AS guest_phone FROM pickup_orders
+                SELECT id, pickup_number, amount_paise, paid_at, notes FROM pickup_orders
                 WHERE branch_id=? AND guest_token_hash=?
-                """, this::header, branch, tokenHash).stream().findFirst().map(this::withItems).orElse(null);
+                """, (rs, n) -> header(rs, null), branch, tokenHash).stream().findFirst().map(this::withItems).orElse(null);
     }
 
-    List<Order> queue(UUID tenant, UUID branch, boolean includeContact) {
+    List<Order> orders(UUID tenant, UUID branch, boolean collected, boolean includeContact) {
+        String fields = includeContact ? ", o.guest_name, o.guest_phone, o.guest_contact_ciphertext" : "";
+        String sort = collected ? "o.paid_at DESC, o.id DESC" : "o.paid_at";
         List<Order> headers = jdbc.query("""
-                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at, o.notes,
-                       CASE WHEN ? THEN o.guest_name END AS guest_name,
-                       CASE WHEN ? THEN o.guest_phone END AS guest_phone
+                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at, o.notes%s
                 FROM pickup_orders o
                 WHERE o.tenant_id=? AND o.branch_id=? AND o.paid_at IS NOT NULL
-                AND EXISTS (SELECT 1 FROM pickup_items i WHERE i.order_id=o.id AND i.status <> 'COLLECTED')
-                ORDER BY o.paid_at LIMIT 150
-                """, this::header, includeContact, includeContact, tenant, branch);
+                AND EXISTS (SELECT 1 FROM pickup_items i WHERE i.order_id=o.id AND i.status <> 'COLLECTED') <> ?
+                ORDER BY %s LIMIT 150
+                """.formatted(fields, sort), (rs, n) -> header(rs,
+                includeContact ? readContact(rs, tenant, branch) : null), tenant, branch, collected);
         return withItems(headers);
     }
 
-    List<Order> collectedOrders(UUID tenant, UUID branch) {
-        List<Order> headers = jdbc.query("""
-                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at, o.notes, o.guest_name, o.guest_phone FROM pickup_orders o
-                WHERE o.tenant_id=? AND o.branch_id=? AND o.paid_at IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM pickup_items i WHERE i.order_id=o.id AND i.status <> 'COLLECTED')
-                ORDER BY o.paid_at DESC, o.id DESC LIMIT 150
-                """, this::header, tenant, branch);
-        return withItems(headers);
+    void auditContacts(UUID actor, UUID tenant, UUID branch, List<Order> orders) {
+        var disclosed = orders.stream().filter(order -> order.contact() != null)
+                .map(order -> new Object[]{actor, tenant, branch, order.id()}).toList();
+        if (!disclosed.isEmpty()) {
+            jdbc.batchUpdate("""
+                    INSERT INTO pickup_contact_access_audit(actor_user_id,tenant_id,branch_id,order_id)
+                    VALUES (?,?,?,?)
+                    """, disclosed);
+        }
     }
 
     private List<Order> withItems(List<Order> headers) {
@@ -136,11 +169,16 @@ class PickupDao {
                 """, next, item, tenant, branch, expected) == 1;
     }
 
-    private Order header(ResultSet rs, int row) throws SQLException {
+    private Contact readContact(ResultSet rs, UUID tenant, UUID branch) throws SQLException {
+        String stored = rs.getString("guest_contact_ciphertext");
+        if (stored != null) return encryption.decrypt(tenant, branch, rs.getObject("id", UUID.class), stored);
+        String name = rs.getString("guest_name");
+        return name == null ? null : new Contact(name, rs.getString("guest_phone"));
+    }
+
+    private Order header(ResultSet rs, Contact contact) throws SQLException {
         var paid = rs.getTimestamp("paid_at");
         Instant paidAt = paid == null ? null : paid.toInstant();
-        String name = rs.getString("guest_name");
-        Contact contact = name == null ? null : new Contact(name, rs.getString("guest_phone"));
         return new Order(rs.getObject("id", UUID.class), paid == null ? null : number(rs.getLong("pickup_number")),
                 rs.getLong("amount_paise"), paidAt, List.of(), rs.getString("notes"), contact);
     }

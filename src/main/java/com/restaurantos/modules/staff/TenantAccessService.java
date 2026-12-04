@@ -15,9 +15,12 @@ public class TenantAccessService {
     public UUID requirePermission(Authentication authentication, UUID tenantId, UUID branchId, String permission) {
         if (authentication == null || !(authentication.getPrincipal() instanceof UUID userId))
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required.");
-        if (!dao.hasPermission(userId, tenantId, branchId, permission))
+        if (!hasPermission(userId, tenantId, branchId, permission))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not have permission for this tenant or branch.");
         return userId;
+    }
+    public boolean hasPermission(UUID userId, UUID tenantId, UUID branchId, String permission) {
+        return dao.hasPermission(userId, tenantId, branchId, permission);
     }
     public boolean hasTenantWidePermission(Authentication authentication, UUID tenantId, String permission) {
         if (authentication == null || !(authentication.getPrincipal() instanceof UUID userId)) return false;

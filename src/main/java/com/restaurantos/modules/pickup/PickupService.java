@@ -86,11 +86,11 @@ public class PickupService {
             throw error(HttpStatus.CONFLICT, "This checkout belongs to a different cart.");
         }
         if (row.paid()) return new Checkout(null, null, row.amount(), true);
-        openBranch(branch, true);
+        var settings = openBranch(branch, true);
         if (merchant == null || !row.merchantKey().equals(merchant.keyId())) {
             throw error(HttpStatus.CONFLICT, "Payment settings changed. Contact the restaurant about this checkout.");
         }
-        dao.updateGuestDetails(row.id(), requireContact(request), orderNotes(request));
+        dao.updateGuestDetails(settings.tenantId(), branch, row.id(), requireContact(request), orderNotes(request));
         return new Checkout(merchant.keyId(), row.gatewayOrder(), row.amount(), false);
     }
 
@@ -185,14 +185,18 @@ public class PickupService {
         access.requirePermission(auth, tenant, branch, "kitchen:operate");
         access.requireBranchInTenant(tenant, branch);
         requireSelfService(branch);
-        return dao.queue(tenant, branch, false);
+        return dao.orders(tenant, branch, false, false);
     }
 
-    List<Order> orders(UUID tenant, UUID branch, boolean collected, Authentication auth) {
-        access.requirePermission(auth, tenant, branch, "orders:read");
+    @Transactional
+    public List<Order> orders(UUID tenant, UUID branch, boolean collected, Authentication auth) {
+        UUID actor = access.requirePermission(auth, tenant, branch, "orders:read");
         access.requireBranchInTenant(tenant, branch);
         requireSelfService(branch);
-        return collected ? dao.collectedOrders(tenant, branch) : dao.queue(tenant, branch, true);
+        boolean includeContact = access.hasPermission(actor, tenant, branch, "pickup:contact:read");
+        var orders = dao.orders(tenant, branch, collected, includeContact);
+        if (includeContact) dao.auditContacts(actor, tenant, branch, orders);
+        return orders;
     }
 
     void advance(UUID tenant, UUID branch, UUID item, String next, Authentication auth) {

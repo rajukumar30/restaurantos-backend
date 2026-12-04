@@ -52,9 +52,15 @@ class PickupPostgresTest {
                         new MenuItem(idli, "Idli", null, new BigDecimal("30.00"), "VEG", 2),
                         new MenuItem(chicken, "Chicken", null, new BigDecimal("150.00"), "NON_VEG", 20),
                         new MenuItem(soldOut, "Sold out", null, new BigDecimal("20.00"), "VEG", 2, null, false))))));
-        var service = new PickupService(new PickupDao(jdbc), gateway, menus, mock(TenantAccessService.class),
-                mock(TenantFeatureAccess.class), new ObjectMapper());
-        Authentication auth = mock(Authentication.class);
+        var json = new ObjectMapper();
+        var encryption = new PickupContactEncryption(json, "{\"ci-key\":\""
+                + java.util.Base64.getEncoder().encodeToString(new byte[32]) + "\"}", "ci-key");
+        var dao = new PickupDao(jdbc, encryption);
+        var access = new TenantAccessService(new com.restaurantos.modules.staff.repository.TenantAccessDao(jdbc));
+        var service = new PickupService(dao, gateway, menus, access, mock(TenantFeatureAccess.class), json);
+        UUID actor = UUID.randomUUID();
+        Authentication auth = staff(jdbc, actor, tenant, branch, "OWNER", true);
+        Authentication kitchen = staff(jdbc, UUID.randomUUID(), tenant, branch, "KITCHEN", false);
         String token = suffix + suffix;
         var request = new CheckoutRequest(List.of(new Choice(idli, 1), new Choice(chicken, 1)), "Test Guest", "+919876543210", "No chilli");
         assertThrows(ResponseStatusException.class, () -> tx.execute(s -> service.checkout(branch, token,
@@ -63,8 +69,35 @@ class PickupPostgresTest {
                 new CheckoutRequest(request.items(), " ", request.guestPhone(), null))));
         Checkout checkout = tx.execute(s -> service.checkout(branch, token, request));
         assertEquals(18000L, checkout.amountPaise());
-        assertEquals(checkout, tx.execute(s -> service.checkout(branch, token, request)));
+        var updated = new CheckoutRequest(request.items(), "Updated Guest", request.guestPhone(), request.notes());
+        assertEquals(checkout, tx.execute(s -> service.checkout(branch, token, updated)));
         verify(gateway, times(1)).createOrder(eq(merchant), any(), eq(18000L));
+        UUID orderId = service.track(branch, token).id();
+        var contactRow = jdbc.queryForMap("""
+                SELECT guest_name,guest_phone,guest_contact_ciphertext FROM pickup_orders WHERE id=?
+                """, orderId);
+        assertNull(contactRow.get("guest_name"));
+        assertNull(contactRow.get("guest_phone"));
+        String ciphertext = (String) contactRow.get("guest_contact_ciphertext");
+        assertTrue(ciphertext.startsWith("v1:ci-key:"));
+        assertFalse(ciphertext.contains("Updated Guest"));
+        assertFalse(ciphertext.contains(request.guestPhone()));
+
+        var legacy = new PickupDao(jdbc, new PickupContactEncryption(json, "", ""));
+        UUID legacyId = UUID.randomUUID();
+        String legacyToken = UUID.randomUUID().toString().replace("-", "").repeat(2);
+        var legacyContact = new Contact("Legacy Guest", request.guestPhone());
+        assertTrue(legacy.insert(legacyId, tenant, branch, legacyToken, legacyToken,
+                merchant.keyId(), 100, legacyContact, null));
+        assertEquals("Legacy Guest", jdbc.queryForObject("SELECT guest_name FROM pickup_orders WHERE id=?",
+                String.class, legacyId));
+        assertEquals(1, tx.execute(s -> dao.backfillContacts(100)));
+        assertEquals(0, tx.execute(s -> dao.backfillContacts(100)));
+        assertNull(jdbc.queryForObject("SELECT guest_name FROM pickup_orders WHERE id=?", String.class, legacyId));
+        assertEquals(legacyContact, encryption.decrypt(tenant, branch, legacyId, jdbc.queryForObject(
+                "SELECT guest_contact_ciphertext FROM pickup_orders WHERE id=?", String.class, legacyId)));
+        assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(s ->
+                legacy.updateGuestDetails(tenant, branch, legacyId, legacyContact, null)));
         assertTrue(service.queue(tenant, branch, auth).isEmpty());
         assertTrue(service.orders(tenant, branch, false, auth).isEmpty());
         assertTrue(service.orders(tenant, branch, true, auth).isEmpty());
@@ -79,8 +112,22 @@ class PickupPostgresTest {
         assertNull(paid.contact());
         assertEquals("No chilli", service.queue(tenant, branch, auth).getFirst().notes());
         assertNull(service.queue(tenant, branch, auth).getFirst().contact());
-        assertEquals(new Contact("Test Guest", "+919876543210"),
-                service.orders(tenant, branch, false, auth).getFirst().contact());
+        assertNull(service.orders(tenant, branch, false, kitchen).getFirst().contact());
+        var denied = assertThrows(ResponseStatusException.class,
+                () -> service.orders(UUID.randomUUID(), branch, false, auth));
+        assertEquals(403, denied.getStatusCode().value());
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM pickup_contact_access_audit WHERE order_id=?",
+                Long.class, orderId));
+        assertEquals(new Contact("Updated Guest", "+919876543210"),
+                tx.execute(s -> service.orders(tenant, branch, false, auth)).getFirst().contact());
+        assertEquals(actor, jdbc.queryForObject("""
+                SELECT actor_user_id FROM pickup_contact_access_audit WHERE order_id=? AND tenant_id=? AND branch_id=?
+                """, UUID.class, orderId, tenant, branch));
+        jdbc.update("UPDATE pickup_orders SET guest_contact_ciphertext='invalid' WHERE id=?", orderId);
+        assertThrows(IllegalStateException.class, () -> tx.execute(s -> service.orders(tenant, branch, false, auth)));
+        assertNull(service.track(branch, token).contact());
+        assertNull(service.queue(tenant, branch, auth).getFirst().contact());
+        jdbc.update("UPDATE pickup_orders SET guest_contact_ciphertext=? WHERE id=?", ciphertext, orderId);
         service.webhook(branch, captured(suffix, 18000), "verified");
         assertEquals(paid.pickupNumber(), service.track(branch, token).pickupNumber());
         assertEquals(1, service.queue(tenant, branch, auth).size());
@@ -100,6 +147,24 @@ class PickupPostgresTest {
         assertTrue(service.queue(tenant, branch, auth).isEmpty());
         assertTrue(service.orders(tenant, branch, false, auth).isEmpty());
         assertEquals(List.of(paid.id()), service.orders(tenant, branch, true, auth).stream().map(Order::id).toList());
+        assertNull(service.orders(tenant, branch, true, kitchen).getFirst().contact());
+    }
+
+    private Authentication staff(JdbcTemplate jdbc, UUID user, UUID tenant, UUID branch, String role, boolean contact) {
+        UUID membership = UUID.randomUUID(), roleId = UUID.randomUUID();
+        jdbc.update("INSERT INTO app_users(id,name,email,password_hash) VALUES(?,?,?,'fixture')",
+                user, role, user + "@example.test");
+        jdbc.update("INSERT INTO tenant_users(id,tenant_id,user_id) VALUES(?,?,?)", membership, tenant, user);
+        jdbc.update("INSERT INTO branch_users(tenant_id,branch_id,tenant_user_id) VALUES(?,?,?)", tenant, branch, membership);
+        jdbc.update("INSERT INTO roles(id,tenant_id,role_key,display_name) VALUES(?,?,?,?)", roleId, tenant, role, role);
+        jdbc.update("""
+                INSERT INTO role_permissions(role_id,permission_id)
+                SELECT ?,id FROM permissions WHERE permission_key IN ('orders:read','kitchen:operate')
+                    OR (? AND permission_key='pickup:contact:read')
+                """, roleId, contact);
+        jdbc.update("INSERT INTO user_roles(tenant_id,tenant_user_id,role_id,branch_id) VALUES(?,?,?,?)",
+                tenant, membership, roleId, contact ? null : branch);
+        return new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(user, null, List.of());
     }
 
     private byte[] captured(String suffix, long amount) {

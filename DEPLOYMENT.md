@@ -19,10 +19,27 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 | `JWT_ISSUER` | No | Defaults to `orvilo` |
 | `JWT_AUDIENCE` | No | Defaults to `orvilo-workspace` |
 | `PLATFORM_ADMIN_MFA_SEEDS` | For platform admin login | Secret JSON object mapping each platform admin’s user UUID to their unique Base32 authenticator seed |
+| `PICKUP_CONTACT_KEYS` | Before encrypted pickup writes | Secret JSON object mapping key IDs to Base64-encoded 32-byte AES keys. Supply all keys needed to read existing ciphertext. |
+| `PICKUP_CONTACT_WRITE_KEY` | To enable encrypted pickup writes | Key ID present in `PICKUP_CONTACT_KEYS`. Leave blank during the initial compatibility deployment. |
+| `PICKUP_CONTACT_BACKFILL_CRON` | To migrate historical contacts | Spring cron in UTC. Defaults to disabled. Enable only when every instance can read ciphertext and has the active write key. |
 
 Workspace tokens issued before the issuer, audience and session ID rollout require a fresh login. Keep the signing secret, issuer and audience consistent across instances of the same environment. Deploy the backend migration and logout endpoint before the workspace frontend.
 
 Do not commit production secrets or place them in frontend environment variables.
+
+## Roll out pickup contact encryption
+
+1. Deploy the compatible backend and Flyway migration V1033 with the active write key blank and backfill disabled. Existing orders remain readable to owners and branch managers with the contact permission.
+2. Supply staging-only keys through the backend secret manager. For production, use an approved managed secret store. Load the full read key set on all instances before setting an active write key. Verify checkout, order tracking and authorized contact reads in staging.
+3. Set the active write key after replacing every old instance. Encrypted writes clear the legacy contact columns on that row. Enable the backfill only once every writer uses the active key. It migrates up to 100 orders per scheduled transaction and can resume after a restart.
+4. Verify the remaining legacy count without printing contact values. Stop the backfill after the count reaches zero and verify that new and retried checkouts do not increase it.
+
+   ```sql
+   SELECT COUNT(*) FROM pickup_orders
+   WHERE guest_contact_ciphertext IS NULL AND guest_name IS NOT NULL;
+   ```
+
+Keep all keys required for decryption available to the running backend. Once any row has ciphertext, roll back only to a version that can read it. Key rotation, retained backups, and removing the legacy columns are separate release steps.
 
 ## Verify transport settings before a release
 
