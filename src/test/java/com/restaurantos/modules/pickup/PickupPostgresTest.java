@@ -102,7 +102,8 @@ class PickupPostgresTest {
     @Test void releasesOnlyVerifiedPaymentAndAllowsPartialCollection() {
         var source = new DriverManagerDataSource(System.getenv("ORVILO_TEST_DATABASE"), "orvilo", "test");
         var jdbc = new JdbcTemplate(source);
-        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        var transactions = new DataSourceTransactionManager(source);
+        var tx = new TransactionTemplate(transactions);
         UUID tenant = UUID.randomUUID(), branch = UUID.randomUUID(), category = UUID.randomUUID();
         UUID idli = UUID.randomUUID(), chicken = UUID.randomUUID(), soldOut = UUID.randomUUID();
         jdbc.update("INSERT INTO tenants(id,name,slug,subdomain,service_type) VALUES(?,'Fixture',?,?,'SELF_SERVICE_DINE_IN')",
@@ -112,7 +113,6 @@ class PickupPostgresTest {
         var gateway = mock(PickupGateway.class);
         var merchant = new PickupGateway.Merchant("rzp_test_example", "test-secret", "webhook");
         when(gateway.merchant(branch)).thenReturn(merchant);
-        when(gateway.createOrder(eq(merchant), any(), eq(18000L))).thenReturn("order_" + suffix);
         when(gateway.validWebhook(eq(merchant), any(), eq("verified"))).thenReturn(true);
         var menus = mock(PublicRestaurantMenuService.class);
         when(menus.getMenu(tenant.toString(), branch)).thenReturn(new RestaurantMenu(
@@ -126,7 +126,7 @@ class PickupPostgresTest {
                 + java.util.Base64.getEncoder().encodeToString(new byte[32]) + "\"}", "ci-key");
         var dao = new PickupDao(jdbc, encryption);
         var access = new TenantAccessService(new com.restaurantos.modules.staff.repository.TenantAccessDao(jdbc));
-        var service = new PickupService(dao, gateway, menus, access, mock(TenantFeatureAccess.class), json);
+        var service = new PickupService(dao, gateway, menus, access, mock(TenantFeatureAccess.class), json, transactions);
         UUID actor = UUID.randomUUID();
         Authentication auth = staff(jdbc, actor, tenant, branch, "OWNER", true);
         Authentication kitchen = staff(jdbc, UUID.randomUUID(), tenant, branch, "KITCHEN", false);
@@ -136,12 +136,30 @@ class PickupPostgresTest {
                 new CheckoutRequest(List.of(new Choice(soldOut, 1)), "Test Guest", "+919876543210", "No chilli"))));
         assertThrows(ResponseStatusException.class, () -> tx.execute(s -> service.checkout(branch, token,
                 new CheckoutRequest(request.items(), " ", request.guestPhone(), null))));
-        Checkout checkout = tx.execute(s -> service.checkout(branch, token, request));
+        when(gateway.createOrder(eq(merchant), any(), eq(18000L), eq("INR")))
+                .thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.BAD_GATEWAY));
+        assertThrows(ResponseStatusException.class, () -> service.checkout(branch, token, request));
+        UUID orderId = service.track(branch, token).id();
+        assertEquals(18000L, jdbc.queryForObject("""
+                SELECT amount_paise FROM pickup_payment_attempts WHERE order_id=? AND currency='INR'
+                    AND submitted_at IS NOT NULL AND gateway_order_id IS NULL
+                """, Long.class, orderId));
+        assertEquals(503, assertThrows(ResponseStatusException.class,
+                () -> service.checkout(branch, token, request)).getStatusCode().value());
+        when(gateway.findOrder(merchant, orderId, 18000L, "INR")).thenReturn("order_" + suffix);
+
+        Checkout checkout = service.checkout(branch, token, request);
         assertEquals(18000L, checkout.amountPaise());
         var updated = new CheckoutRequest(request.items(), "Updated Guest", request.guestPhone(), request.notes());
-        assertEquals(checkout, tx.execute(s -> service.checkout(branch, token, updated)));
-        verify(gateway, times(1)).createOrder(eq(merchant), any(), eq(18000L));
-        UUID orderId = service.track(branch, token).id();
+        assertEquals(checkout, service.checkout(branch, token, updated));
+        var changedCart = new CheckoutRequest(List.of(new Choice(idli, 2)), "Updated Guest", request.guestPhone(), null);
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> service.checkout(branch, token, changedCart)).getStatusCode().value());
+        String freshToken = UUID.randomUUID().toString().replace("-", "").repeat(2);
+        when(gateway.createOrder(eq(merchant), any(), eq(6000L), eq("INR"))).thenReturn("order_new" + suffix);
+        assertEquals(6000L, service.checkout(branch, freshToken, changedCart).amountPaise());
+        verify(gateway, times(1)).createOrder(eq(merchant), eq(orderId), eq(18000L), eq("INR"));
+        verify(gateway, times(2)).findOrder(merchant, orderId, 18000L, "INR");
         var contactRow = jdbc.queryForMap("""
                 SELECT guest_name,guest_phone,guest_contact_ciphertext FROM pickup_orders WHERE id=?
                 """, orderId);
@@ -175,6 +193,8 @@ class PickupPostgresTest {
         assertNull(service.track(branch, token).pickupNumber());
         assertThrows(ResponseStatusException.class, () -> service.webhook(branch, captured(suffix, 18000), "invalid"));
         service.webhook(branch, captured(suffix, 17999), "verified");
+        service.webhook(branch, new String(captured(suffix, 18000), java.nio.charset.StandardCharsets.UTF_8)
+                .replace("\"INR\"", "\"USD\"").getBytes(java.nio.charset.StandardCharsets.UTF_8), "verified");
         assertTrue(service.queue(tenant, branch, auth).isEmpty());
 
         service.webhook(branch, captured(suffix, 18000), "verified");

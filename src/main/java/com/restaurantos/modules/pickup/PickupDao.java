@@ -15,7 +15,7 @@ import org.springframework.stereotype.Repository;
 class PickupDao {
     record Branch(UUID tenantId, String slug, boolean enabled, boolean selfService) {}
     record CheckoutRow(UUID id, UUID branchId, String gatewayOrder, String merchantKey, long amount,
-                       boolean paid, String cartHash) {}
+                       boolean paid, String cartHash, String currency) {}
     private record LegacyContact(UUID id, UUID tenant, UUID branch, Contact contact) {}
     private record EncryptedContact(UUID id, UUID tenant, UUID branch, String ciphertext) {}
     private final JdbcTemplate jdbc;
@@ -41,10 +41,10 @@ class PickupDao {
     CheckoutRow checkout(String tokenHash, boolean lock) {
         return jdbc.query("""
                 SELECT id, branch_id, gateway_order_id, merchant_key_id, amount_paise,
-                       paid_at IS NOT NULL, cart_hash
+                       paid_at IS NOT NULL, cart_hash, currency
                 FROM pickup_orders WHERE guest_token_hash=?
                 """ + (lock ? " FOR UPDATE" : ""), (rs, n) -> new CheckoutRow(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                rs.getString(3), rs.getString(4), rs.getLong(5), rs.getBoolean(6), rs.getString(7)), tokenHash)
+                rs.getString(3), rs.getString(4), rs.getLong(5), rs.getBoolean(6), rs.getString(7), rs.getString(8)), tokenHash)
                 .stream().findFirst().orElse(null);
     }
 
@@ -113,15 +113,44 @@ class PickupDao {
                 """, order, itemId, name, quantity, unitPrice, prepMinutes);
     }
 
-    void attachGateway(UUID order, String gatewayOrder) {
-        jdbc.update("UPDATE pickup_orders SET gateway_order_id=? WHERE id=?", gatewayOrder, order);
+    void ensurePaymentAttempt(UUID order) {
+        jdbc.update("""
+                INSERT INTO pickup_payment_attempts(order_id, amount_paise, currency, submitted_at, gateway_order_id)
+                SELECT id, amount_paise, currency,
+                    CASE WHEN gateway_order_id IS NOT NULL THEN created_at END, gateway_order_id
+                FROM pickup_orders WHERE id=?
+                ON CONFLICT (order_id) DO NOTHING
+                """, order);
     }
 
-    void capture(UUID branch, String key, String order, String payment, long amount) {
+    boolean claimPaymentSubmission(UUID order) {
+        return jdbc.update("""
+                UPDATE pickup_payment_attempts SET submitted_at=NOW()
+                WHERE order_id=? AND submitted_at IS NULL
+                """, order) == 1;
+    }
+
+    void attachGateway(UUID order, String gatewayOrder) {
+        // Keep the existing order column in sync for deployed versions that read it.
+        int orderBound = jdbc.update("""
+                UPDATE pickup_orders SET gateway_order_id=? WHERE id=?
+                    AND (gateway_order_id IS NULL OR gateway_order_id=?)
+                """, gatewayOrder, order, gatewayOrder);
+        int attemptBound = jdbc.update("""
+                UPDATE pickup_payment_attempts SET gateway_order_id=? WHERE order_id=?
+                    AND (gateway_order_id IS NULL OR gateway_order_id=?)
+                """, gatewayOrder, order, gatewayOrder);
+        if (orderBound != 1 || attemptBound != 1) {
+            throw new IllegalStateException("Pickup payment attempt is already bound to a different order");
+        }
+    }
+
+    void capture(UUID branch, String key, String order, String payment, long amount, String currency) {
         jdbc.update("""
                 UPDATE pickup_orders SET gateway_payment_id=?, paid_at=now(), pickup_number=nextval('pickup_number_seq')
-                WHERE branch_id=? AND merchant_key_id=? AND gateway_order_id=? AND amount_paise=? AND paid_at IS NULL
-                """, payment, branch, key, order, amount);
+                WHERE branch_id=? AND merchant_key_id=? AND gateway_order_id=? AND amount_paise=?
+                    AND currency=? AND paid_at IS NULL
+                """, payment, branch, key, order, amount, currency);
     }
 
     Order tracking(UUID branch, String tokenHash) {

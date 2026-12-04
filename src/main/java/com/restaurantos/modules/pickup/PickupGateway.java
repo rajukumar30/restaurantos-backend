@@ -45,23 +45,44 @@ public class PickupGateway {
 
     Merchant merchant(UUID branch) { return merchants.get(branch); }
 
-    String createOrder(Merchant merchant, UUID orderId, long amount) {
+    String createOrder(Merchant merchant, UUID orderId, long amount, String currency) {
         try {
             var response = client.post().uri("/orders")
                     .headers(headers -> headers.setBasicAuth(merchant.keyId(), merchant.keySecret()))
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                    .body(Map.of("amount", amount, "currency", "INR", "receipt", orderId.toString(),
+                    .body(Map.of("amount", amount, "currency", currency, "receipt", orderId.toString(),
                             "partial_payment", false))
                     .retrieve().body(JsonNode.class);
-            if (response == null || response.path("amount").asLong(-1) != amount
-                    || !response.path("currency").asText().equals("INR")
-                    || !response.path("id").asText().matches("order_[A-Za-z0-9]+")) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Payment checkout is unavailable.");
-            }
-            return response.path("id").asText();
+            return requireMatchingOrder(response, orderId, amount, currency);
         } catch (RestClientException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Payment checkout is unavailable.");
         }
+    }
+
+    String findOrder(Merchant merchant, UUID orderId, long amount, String currency) {
+        try {
+            var response = client.get().uri(builder -> builder.path("/orders")
+                    .queryParam("receipt", orderId.toString()).queryParam("count", 2).build())
+                    .headers(headers -> headers.setBasicAuth(merchant.keyId(), merchant.keySecret()))
+                    .retrieve().body(JsonNode.class);
+            JsonNode items = response == null ? null : response.path("items");
+            if (items == null || !items.isArray() || items.size() > 1) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not recover payment checkout.");
+            }
+            return items.isEmpty() ? null : requireMatchingOrder(items.get(0), orderId, amount, currency);
+        } catch (RestClientException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not recover payment checkout.");
+        }
+    }
+
+    private static String requireMatchingOrder(JsonNode response, UUID receipt, long amount, String currency) {
+        if (response == null || response.path("amount").asLong(-1) != amount
+                || !currency.equals(response.path("currency").asText())
+                || !receipt.toString().equals(response.path("receipt").asText())
+                || !response.path("id").asText().matches("order_[A-Za-z0-9]+")) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Payment checkout is unavailable.");
+        }
+        return response.path("id").asText();
     }
 
     JsonNode payment(Merchant merchant, String paymentId) {

@@ -18,7 +18,10 @@ import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
@@ -30,15 +33,19 @@ public class PickupService {
     private final TenantAccessService access;
     private final TenantFeatureAccess features;
     private final ObjectMapper json;
+    private final TransactionTemplate checkoutTransaction;
 
     PickupService(PickupDao dao, PickupGateway gateway, PublicRestaurantMenuService menus,
-                  TenantAccessService access, TenantFeatureAccess features, ObjectMapper json) {
+                  TenantAccessService access, TenantFeatureAccess features, ObjectMapper json,
+                  PlatformTransactionManager transactions) {
         this.dao = dao;
         this.gateway = gateway;
         this.menus = menus;
         this.access = access;
         this.features = features;
         this.json = json;
+        checkoutTransaction = new TransactionTemplate(transactions);
+        checkoutTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     RestaurantMenu menu(UUID branch) {
@@ -46,7 +53,6 @@ public class PickupService {
         return menus.getMenu(settings.slug(), branch);
     }
 
-    @Transactional
     public Checkout checkout(UUID branch, String token, CheckoutRequest request) {
         String tokenHash = tokenHash(token);
         Set<UUID> unique = new HashSet<>();
@@ -56,8 +62,31 @@ public class PickupService {
         String cartHash = hash(request.items().stream().sorted(Comparator.comparing(Choice::itemId))
                 .map(choice -> choice.itemId() + ":" + choice.quantity()).collect(Collectors.joining(",")));
         var merchant = gateway.merchant(branch);
+        var quote = Objects.requireNonNull(checkoutTransaction.execute(status ->
+                prepareQuote(branch, tokenHash, cartHash, merchant, request)));
+        if (quote.paid()) return new Checkout(null, null, quote.amount(), true);
+        if (quote.gatewayOrder() != null) {
+            return new Checkout(merchant.keyId(), quote.gatewayOrder(), quote.amount(), false);
+        }
+
+        boolean submit = Boolean.TRUE.equals(checkoutTransaction.execute(status ->
+                dao.claimPaymentSubmission(quote.id())));
+        // A timeout or crash after claiming can leave an order at the provider.
+        // Recover by the stable receipt instead of opening another gateway order.
+        String gatewayOrder = submit
+                ? gateway.createOrder(merchant, quote.id(), quote.amount(), quote.currency())
+                : gateway.findOrder(merchant, quote.id(), quote.amount(), quote.currency());
+        if (gatewayOrder == null) {
+            throw error(HttpStatus.SERVICE_UNAVAILABLE, "Payment setup is still being verified. Try again shortly or ask restaurant staff for help.");
+        }
+        checkoutTransaction.executeWithoutResult(status -> dao.attachGateway(quote.id(), gatewayOrder));
+        return new Checkout(merchant.keyId(), gatewayOrder, quote.amount(), false);
+    }
+
+    private PickupDao.CheckoutRow prepareQuote(UUID branch, String tokenHash, String cartHash,
+                                               PickupGateway.Merchant merchant, CheckoutRequest request) {
         var existing = dao.checkout(tokenHash, true);
-        if (existing != null) return checkoutResponse(existing, branch, cartHash, merchant, request);
+        if (existing != null) return reuseQuote(existing, branch, cartHash, merchant, request);
         var contact = requireContact(request);
         var settings = openBranch(branch, true);
         Map<UUID, MenuItem> available = menus.getMenu(settings.slug(), branch).categories().stream()
@@ -69,29 +98,32 @@ public class PickupService {
             return new Line(choice, item, item.price().movePointRight(2).longValueExact());
         }).toList();
         long amount = lines.stream().mapToLong(line -> line.unitPrice() * line.choice().quantity()).sum();
+        if (amount < 100) {
+            throw error(HttpStatus.BAD_REQUEST, "The pickup order total must be at least ₹1.");
+        }
         UUID id = UUID.randomUUID();
         if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount, contact, orderNotes(request))) {
-            return checkoutResponse(dao.checkout(tokenHash, true), branch, cartHash, merchant, request);
+            return reuseQuote(dao.checkout(tokenHash, true), branch, cartHash, merchant, request);
         }
         lines.forEach(line -> dao.insertItem(id, line.item().id(), line.item().name(),
                 line.choice().quantity(), line.unitPrice(), line.item().prepTimeMinutes()));
-        String gatewayOrder = gateway.createOrder(merchant, id, amount);
-        dao.attachGateway(id, gatewayOrder);
-        return new Checkout(merchant.keyId(), gatewayOrder, amount, false);
+        dao.ensurePaymentAttempt(id);
+        return dao.checkout(tokenHash, false);
     }
 
-    private Checkout checkoutResponse(PickupDao.CheckoutRow row, UUID branch, String cartHash,
+    private PickupDao.CheckoutRow reuseQuote(PickupDao.CheckoutRow row, UUID branch, String cartHash,
                                       PickupGateway.Merchant merchant, CheckoutRequest request) {
         if (!row.branchId().equals(branch) || !row.cartHash().equals(cartHash)) {
             throw error(HttpStatus.CONFLICT, "This checkout belongs to a different cart.");
         }
-        if (row.paid()) return new Checkout(null, null, row.amount(), true);
+        if (row.paid()) return row;
         var settings = openBranch(branch, true);
         if (merchant == null || !row.merchantKey().equals(merchant.keyId())) {
             throw error(HttpStatus.CONFLICT, "Payment settings changed. Contact the restaurant about this checkout.");
         }
         dao.updateGuestDetails(settings.tenantId(), branch, row.id(), requireContact(request), orderNotes(request));
-        return new Checkout(merchant.keyId(), row.gatewayOrder(), row.amount(), false);
+        dao.ensurePaymentAttempt(row.id());
+        return row;
     }
 
     private static String orderNotes(CheckoutRequest request) {
@@ -147,7 +179,7 @@ public class PickupService {
         long amount = payment.path("amount").asLong(-1);
         if ("captured".equals(payment.path("status").asText()) && "INR".equals(payment.path("currency").asText())
                 && amount > 0 && order.matches("order_[A-Za-z0-9]+") && id.matches("pay_[A-Za-z0-9]+")) {
-            dao.capture(branch, merchant.keyId(), order, id, amount);
+            dao.capture(branch, merchant.keyId(), order, id, amount, payment.path("currency").asText());
         }
     }
 
