@@ -44,7 +44,7 @@ class OrderPlacementServiceImplTest {
  @Test void duplicateSubmissionReturnsOriginalReceiptWithoutNewOrder(){
   QrTable table=new QrTable(tableId,tenant,branch,"Table 1");
   UUID original=UUID.randomUUID();
-  String key="fixed-idempotency-key-1234";
+  String key=UUID.randomUUID().toString();
   when(dao.findActiveTable("qr")).thenReturn(List.of(table));
   // Item is now sold out, but a retry must return the accepted order.
   String canonical="Customer|+919876543210|"+ "|" +item+":2";
@@ -65,7 +65,7 @@ class OrderPlacementServiceImplTest {
  }
  @Test void retryReturnsAcceptedReceiptEvenWhenExpectedPriceChanged(){
   QrTable table=new QrTable(tableId,tenant,branch,"Table 1");UUID original=UUID.randomUUID(),visit=UUID.randomUUID();
-  String key="fixed-idempotency-key-1234";
+  String key=UUID.randomUUID().toString();
   when(dao.findActiveTable("qr")).thenReturn(List.of(table));
   String canonical="Customer|+919876543210||"+item+":2";
   String hash;
