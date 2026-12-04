@@ -6,7 +6,7 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 
 | Variable | Required | Notes |
 |---|---:|---|
-| `DATABASE_URL` | Yes | JDBC URL, e.g. `jdbc:postgresql://HOST:5432/restaurantos?sslmode=require` |
+| `DATABASE_URL` | Yes | PostgreSQL JDBC URL. For Neon, use the certificate-verifying connection settings below. |
 | `DATABASE_USERNAME` | Yes | PostgreSQL application user |
 | `DATABASE_PASSWORD` | Yes | PostgreSQL application password |
 | `JWT_SECRET` | Yes | Random secret of at least 32 bytes; do not use the development default |
@@ -24,6 +24,19 @@ Workspace tokens issued before the issuer, audience and session ID rollout requi
 
 Do not commit production secrets or place them in frontend environment variables.
 
+## Verify transport settings before a release
+
+- Open the deployed frontend and API health route over HTTPS. Verify the frontend sends API traffic to the intended environment over HTTPS. Confirm the Azure backend has **HTTPS Only** on and a minimum inbound TLS version of 1.2 or higher.
+- Confirm `CORS_ALLOWED_ORIGINS` contains only the exact HTTPS frontend origins approved for that environment. Verify ordinary requests from the approved frontend work and that an unlisted origin does not receive an allow-origin header.
+- For Neon, use the actual endpoint hostname and enable certificate-chain and hostname verification through pgJDBC. This example uses the JVM's trusted certificate authorities:
+
+  ```text
+  jdbc:postgresql://<neon-host>/<database>?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory
+  ```
+
+  Preserve any other required JDBC options. Verify a staging connection with this configuration and a normal API request that reads the database. A healthy HTTP response alone does not establish how the database certificate was verified.
+- Confirm each enabled outbound provider uses HTTPS with the JVM's normal certificate and hostname verification. Record the environment, checks, and service owner without copying secrets or a full connection string.
+
 ## Platform administrator enrollment and recovery
 
 Use an authorized deployment operator with access to the secret manager and a verified channel to reach each administrator.
@@ -40,7 +53,7 @@ A Render Blueprint is included at the repository root in `render.yaml`. In Rende
 
 When prompted, provide these values in Render's secure environment-variable form:
 
-- `DATABASE_URL`: JDBC URL for the existing Neon database, in the form `jdbc:postgresql://<NEON_HOST>/<DATABASE_NAME>?sslmode=require`. Use the actual Neon host and the existing database name.
+- `DATABASE_URL`: JDBC URL for the existing Neon database. Use the Neon host and database name with the certificate-verifying settings above.
 - `DATABASE_USERNAME` and `DATABASE_PASSWORD`: Neon database credentials. Do not paste them into GitHub or this file.
 - `CORS_ALLOWED_ORIGINS`: exact HTTPS origin of the deployed frontend (origin only; no trailing slash or path).
 - `PLATFORM_ADMIN_EMAIL`: email for the initial platform administrator.
