@@ -61,3 +61,60 @@ Allowed initial roles: `MANAGER`, `KITCHEN`, `CASHIER`, `WAITER`, and `STAFF`.
 - One email can only be used for one app account at this stage; attaching an existing user to another restaurant is not yet exposed.
 - Staff creation is branch-scoped to one branch per request.
 - The frontend team page is a first operational screen, not the final role administration experience.
+
+## Pickup contact encryption design
+
+OR-13 starts with the guest name and phone number on self-service pickup orders
+(`pickup_orders.guest_name` and `pickup_orders.guest_phone`). Checkout writes
+these values and can update them while payment is pending. Active and collected
+order lists can show them. The pickup order itself is already located by tenant,
+branch, order ID, or the guest tracking token. These two fields do not need a
+new search index to preserve the current checkout and pickup flow.
+
+### Read and write boundaries
+
+- Keep the public tracking endpoint, kitchen queue, and public pickup board
+  free of decrypted contact details.
+- Keep `orders:read` as the order-list permission. For an authorized contact
+  view, require a separate branch-scoped permission in addition to `orders:read`.
+  Start with restaurant owners and the branch manager role. Confirm which
+  other roles need this business capability before granting it.
+- Resolve the record and active membership within the authorized tenant and
+  branch before decryption. Audit contact disclosure with the actor, tenant,
+  branch, action, and order IDs or a bounded batch identifier. Never log the
+  contact values, ciphertext, or key material.
+- Keep checkout idempotency, pickup numbering, payment capture, and order
+  status independent of contact decryption. Guest notes are a separate
+  free-text field visible to kitchen staff. Table-service contacts, receipt
+  destinations, and customer search remain separate work because they have
+  different read and lookup requirements.
+
+### Storage and rollout
+
+- Use authenticated AES-GCM with a fresh 96-bit nonce per write and versioned
+  ciphertext carrying the key ID. Bind the ciphertext to the tenant, branch,
+  order ID, and field or contact payload type as authenticated data. Keep
+  production key material in an approved managed keystore. OR-14 covers
+  rotation and recovery.
+- Expand the schema first with nullable ciphertext storage. Use synthetic
+  staging data to verify old rows, new rows, and retries before enabling
+  ciphertext writes. Keep migration progress separate from application logs.
+- Backfill existing contact rows in bounded, restartable batches. Make
+  encryption and the corresponding source-row update atomic so concurrent
+  checkout updates do not leave stale contacts in ciphertext. During the
+  bridge, read legacy values only when the ciphertext is genuinely absent.
+  A present but invalid ciphertext, a wrong scope, or an unavailable key may
+  not fall back to plaintext.
+- After every writer can read ciphertext, verify backfill completion and
+  recovery in staging, then remove the legacy plaintext values in a separate
+  rollout. Coordinate old backups and exports with OR-16. Once plaintext writes
+  are retired, use a ciphertext-compatible backend for rollback.
+
+### Acceptance evidence
+
+Test new, legacy, and missing contacts, idempotent checkout updates, branch and
+tenant access, and both active and collected pickup views. Verify that kitchen
+and tracking responses still omit contact, audit records omit contact values,
+and altered ciphertext or ciphertext copied to another row cannot be read.
+Verify unavailable keys fail safely and rehearsal results include concurrent
+writes, interrupted backfill, and application rollback.
