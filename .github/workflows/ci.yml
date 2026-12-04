@@ -23,6 +23,14 @@ jobs:
       ORVILO_TEST_DATABASE: jdbc:postgresql://localhost:5432/isolated
     steps:
       - uses: actions/checkout@v4
+      - name: Scan tracked files for secrets
+        run: |
+          set -euo pipefail
+          scan_dir=$(mktemp -d)
+          trap 'rm -rf -- "$scan_dir"' EXIT
+          git archive HEAD | tar -x -C "$scan_dir"
+          docker run --rm --network none --volume "$scan_dir:/source:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 --no-banner /source
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

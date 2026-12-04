@@ -68,6 +68,13 @@ Store the `PICKUP_CONTACT_KEYS` JSON in a managed secret store. In Azure, resolv
 4. Confirm the source key count reaches zero, review unexpected key IDs, then disable the rotation schedule. Keep the previous key recoverable for as long as a retained backup or recovery copy can still contain ciphertext written with it.
 5. Rehearse recovery using an isolated database restore and the matching key IDs from the managed store. Verify both authorized reads and rejection when a required historical key is unavailable. Keep the recovered key available only to the authorized recovery environment. Record the result with the data and backup owners before retiring a previous key or managed secret version.
 
+## Verify sign-in abuse controls
+
+- Staff and platform sign-in allow up to 12 attempts for a case-insensitive email and 1,200 attempts total per running backend in a five-minute window. Excess requests receive HTTP 429 and a `Retry-After` header before password verification. The process keeps short-lived keyed digests in memory. Rate-limit events contain only the action, rule, and window, with one event per rule per window.
+- Monitor `action=LOGIN_THROTTLED` in the release log collector. Verify log routing in the deployed environment. The limits apply per process. For a multi-instance rollout, verify a shared ingress or application limit before relying on consistent cross-instance enforcement.
+- Workspace authentication uses an Authorization bearer header. Guest sessions supplied as credentials also use explicit headers. Review CSRF protection and add tests if a flow starts using browser cookies for authentication.
+- Both application pipelines scan tracked files in the checked-out revision with redacted output. This check covers the files eligible for deployment. Review historical exposures separately and rotate any affected credentials.
+
 ## Protect logs, exports and recovery copies
 
 - Log timing, status, route templates and fixed error categories. Keep raw request paths, contact details, payment references, authorization headers, bodies and exception messages out of platform collectors. Review Azure, Vercel and database collectors before release because repository tests verify application logging.
