@@ -171,3 +171,12 @@ In Self-service setup, users with branch payment-read permission can review the 
 Enable automatic payment capture and subscribe the merchant webhook to `payment.captured` at `https://<backend>/api/v1/public/pickup/<branch-uuid>/webhook`. When multiple branches use the same merchant account, register each branch endpoint with its configured signing secret. The API matches each captured payment to its checkout branch, merchant, gateway order, currency, and amount.
 
 From **Owner → Self-service setup**, select the branch, start branch ordering, and download the QR code. Staff use **Pickup orders** to mark items ready and collected. The pickup display shows numbers with ready items and omits order details. Keep the original credentials and webhook working until existing checkouts have been reconciled before rotating a merchant account.
+
+
+## Verify refunds and shift closeout
+
+Open **Refunds and shift closeout** in Guest bills & payments or Self-service setup. Choose the branch and shift using the same time zone and window as the merchant report. Compare electronic amounts before fees, along with the branch till totals and completed refunds. The shift includes transactions at the start time and excludes the end time. Paid sales include the redeemed discount in gross and show it separately.
+
+Record a refund request against a confirmed payment. The approved operator issues the refund through the original merchant channel or till. Record its reference in Orvilo and confirm completion after checking that source. A failed request releases the reserved amount for a new request. Open refund requests and unmatched pickup captures are listed for review. A fresh comparison uses the currently recorded Orvilo totals, so late activity can change the result of a previously saved comparison.
+
+Before rollout, rehearse a partial refund using the approved test merchant, check the refund reference against the provider report, and save a shift comparison with both matching totals and an intentional discrepancy. Confirm cashier branch access and hand unresolved entries to the approved finance owner.
