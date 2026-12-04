@@ -20,6 +20,9 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -138,7 +141,14 @@ class PickupPostgresTest {
                 new CheckoutRequest(request.items(), " ", request.guestPhone(), null))));
         assertEquals(404, assertThrows(ResponseStatusException.class,
                 () -> service.menu(UUID.randomUUID())).getStatusCode().value());
-        assertEquals(branch, service.menu(branch).branchId());
+        String menuPath = "/api/v1/public/pickup/" + branch + "/menu";
+        var mvc = MockMvcBuilders.standaloneSetup(new PickupController(service, new PickupRequestLimiter())).build();
+        mvc.perform(get(menuPath)).andExpect(status().isOk()).andExpect(jsonPath("$.data.branchId").value(branch.toString()));
+        jdbc.update("UPDATE tenants SET service_type='TABLE_SERVICE' WHERE id=?", tenant);
+        mvc.perform(get(menuPath)).andExpect(status().isNotFound());
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> service.checkout(branch, token, request)).getStatusCode().value());
+        jdbc.update("UPDATE tenants SET service_type='SELF_SERVICE_DINE_IN' WHERE id=?", tenant);
         jdbc.update("UPDATE branches SET pickup_enabled=false WHERE id=?",branch);
         assertEquals(423, assertThrows(ResponseStatusException.class,
                 () -> service.menu(branch)).getStatusCode().value());

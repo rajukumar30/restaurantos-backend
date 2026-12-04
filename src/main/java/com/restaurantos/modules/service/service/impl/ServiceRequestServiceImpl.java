@@ -1,5 +1,6 @@
 package com.restaurantos.modules.service.service.impl;
 import com.restaurantos.modules.service.dto.ServiceRequestDto.*;
+import com.restaurantos.modules.orders.dto.CheckoutDto.Scope;
 import com.restaurantos.modules.service.repository.ServiceRequestDao;
 import com.restaurantos.modules.service.service.ServiceRequestService;
 import com.restaurantos.modules.platform.TenantFeatureAccess;
@@ -32,41 +33,38 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
   return features.enabled(table(qrToken).tenantId(),"SERVICE_REQUESTS");
  }
  @Transactional
- public ServiceRequest create(String qrToken,CreateRequest request){
-  TableInfo table=table(qrToken);
-  features.require(table.tenantId(),"SERVICE_REQUESTS");
+ public ServiceRequest create(Scope visit,CreateRequest request){
+  features.require(visit.tenant(),"SERVICE_REQUESTS");
   if(!List.of("WAITER","CLEANING","WATER","CUTLERY","BILL","OTHER").contains(request.type()))
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unsupported service request");
   if("OTHER".equals(request.type())&&(request.notes()==null||request.notes().isBlank()))
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Please describe what you need");
-  dao.lockTable(table.id());
-  List<ServiceRequest> active=dao.active(table.id(),request.type());
+  List<ServiceRequest> active=dao.active(visit,request.type());
   if(!active.isEmpty())return active.getFirst();
   UUID id=UUID.randomUUID();
-  dao.insert(id,table,request);
-  events.publishServiceRequestAfterCommit(serviceEvent("SERVICE_REQUEST_CREATED",table.tenantId(),table.branchId(),id,table.id()));
+  dao.insert(id,visit,request);
+  events.publishServiceRequestAfterCommit(serviceEvent("SERVICE_REQUEST_CREATED",visit.tenant(),visit.branch(),id,visit.table()));
   return new ServiceRequest(id,request.type(),"REQUESTED",request.notes(),Instant.now(),null);
  }
  @Transactional(readOnly=true)
- public List<ServiceRequest> guestList(String qrToken){
-  TableInfo table=table(qrToken);
-  features.require(table.tenantId(),"SERVICE_REQUESTS");
-  return dao.guestList(table);
+ public List<ServiceRequest> guestList(Scope visit){
+  features.require(visit.tenant(),"SERVICE_REQUESTS");
+  return dao.guestList(visit);
  }
  @Transactional
- public ServiceRequest cancel(String qrToken,UUID requestId){
-  TableInfo table=table(qrToken);
-  features.require(table.tenantId(),"SERVICE_REQUESTS");
-  if(dao.cancel(requestId,table)==0)
+ public ServiceRequest cancel(Scope visit,UUID requestId){
+  features.require(visit.tenant(),"SERVICE_REQUESTS");
+  if(dao.cancel(requestId,visit)==0)
    throw new ResponseStatusException(HttpStatus.CONFLICT,"Request cannot be cancelled");
-  ServiceRequest result=getOne(requestId,table.tenantId(),table.branchId());
-  events.publishServiceRequestAfterCommit(serviceEvent("SERVICE_REQUEST_CANCELLED",table.tenantId(),table.branchId(),requestId,table.id()));
+  ServiceRequest result=getOne(requestId,visit.tenant(),visit.branch());
+  events.publishServiceRequestAfterCommit(serviceEvent("SERVICE_REQUEST_CANCELLED",visit.tenant(),visit.branch(),requestId,visit.table()));
   return result;
  }
  @Transactional(readOnly=true)
  public List<ServiceRequest> staffList(UUID tenantId,UUID branchId,Authentication auth){
   access.requirePermission(auth,tenantId,branchId,"orders:read");
   access.requireBranchInTenant(tenantId,branchId);
+  requireTableService(tenantId);
   features.require(tenantId,"SERVICE_REQUESTS");
   return dao.staffList(tenantId,branchId);
  }
@@ -74,6 +72,7 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
  public ServiceRequest update(UUID tenantId,UUID requestId,UUID branchId,UpdateRequest request,Authentication auth){
   UUID staff=access.requirePermission(auth,tenantId,branchId,"orders:manage");
   access.requireBranchInTenant(tenantId,branchId);
+  requireTableService(tenantId);
   features.require(tenantId,"SERVICE_REQUESTS");
   if(!List.of("ON_THE_WAY","COMPLETED").contains(request.status()))
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid status transition");
@@ -82,6 +81,10 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
   ServiceRequest result=getOne(requestId,tenantId,branchId);
   events.publishServiceRequestAfterCommit(serviceEvent("SERVICE_REQUEST_UPDATED",tenantId,branchId,requestId,dao.requestTable(requestId,tenantId,branchId).getFirst()));
   return result;
+ }
+ private void requireTableService(UUID tenantId){
+  if(!dao.tableService(tenantId))
+   throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Table assistance is unavailable for this restaurant.");
  }
  private RealtimeEvent serviceEvent(String type,UUID tenantId,UUID branchId,UUID requestId,UUID tableId){
   return new RealtimeEvent(UUID.randomUUID(),type,tenantId,branchId,requestId,1,Instant.now(),

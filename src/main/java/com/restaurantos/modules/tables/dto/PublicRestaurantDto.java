@@ -1,5 +1,6 @@
 package com.restaurantos.modules.tables.dto;
 import java.util.List;
+import com.restaurantos.modules.service.RestaurantServiceType;
 import com.restaurantos.modules.branding.dto.BrandingSettings;
 import java.util.UUID;
 public final class PublicRestaurantDto {
@@ -7,7 +8,9 @@ public final class PublicRestaurantDto {
     public record RestaurantHeader(UUID id, String name, String slug) {}
     public record BranchSummary(UUID id, String name) {}
     public record RestaurantMenu(String restaurantName, String slug, List<BranchSummary> branches,
-                                 UUID branchId, String branchName, List<MenuCategory> categories, BrandingSettings branding) {
+                                 UUID branchId, String branchName, List<MenuCategory> categories, BrandingSettings branding,
+                                 RestaurantServiceType serviceType) {
+ public RestaurantMenu(String restaurantName,String slug,List<BranchSummary> branches,UUID branchId,String branchName,List<MenuCategory> categories,BrandingSettings branding){this(restaurantName,slug,branches,branchId,branchName,categories,branding,RestaurantServiceType.TABLE_SERVICE);}
  public RestaurantMenu(String restaurantName,String slug,List<BranchSummary> branches,UUID branchId,String branchName,List<MenuCategory> categories){this(restaurantName,slug,branches,branchId,branchName,categories,BrandingSettings.defaults(restaurantName));}
  }
     public record MenuCategory(UUID id, String name, String description, int sortOrder, List<MenuItem> items) {}

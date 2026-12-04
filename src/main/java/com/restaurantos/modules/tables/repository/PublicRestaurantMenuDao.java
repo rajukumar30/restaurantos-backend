@@ -1,5 +1,6 @@
 package com.restaurantos.modules.tables.repository;
 import com.restaurantos.modules.tables.dto.PublicRestaurantDto.*;
+import com.restaurantos.modules.service.RestaurantServiceType;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -13,14 +14,15 @@ public class PublicRestaurantMenuDao {
  private final JdbcTemplate jdbc;
  private final ObjectMapper mapper;
  public PublicRestaurantMenuDao(JdbcTemplate jdbc,ObjectMapper mapper){this.jdbc=jdbc;this.mapper=mapper;}
- private record Restaurant(UUID id,String slug,BrandingSettings branding){}
+ private record Restaurant(UUID id,String slug,BrandingSettings branding,RestaurantServiceType serviceType){}
  public RestaurantMenu getMenu(String slug,UUID branchId){
         List<Restaurant> restaurants = jdbc.query("""
-                SELECT t.id, t.name, t.slug, %s
+                SELECT t.id, t.name, t.slug, t.service_type, %s
                 FROM tenants t LEFT JOIN restaurant_guest_branding gb ON gb.tenant_id=t.id
                 WHERE t.slug = ? AND t.status = 'ACTIVE'
                 """.formatted(BrandingDao.COLUMNS), (rs, row) -> new Restaurant(
-                rs.getObject("id", UUID.class), rs.getString("slug"), BrandingDao.read(rs,mapper,rs.getString("name"))), slug);
+                rs.getObject("id", UUID.class), rs.getString("slug"), BrandingDao.read(rs,mapper,rs.getString("name")),
+                RestaurantServiceType.valueOf(rs.getString("service_type"))), slug);
         if (restaurants.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Restaurant not found or inactive.");
         }
@@ -73,7 +75,7 @@ public class PublicRestaurantMenuDao {
         }, restaurant.id());
 
         return new RestaurantMenu(restaurant.branding().displayName(), restaurant.slug(), branches, selectedBranch.id(),
-                        selectedBranch.name(), categories,restaurant.branding());
+                        selectedBranch.name(), categories,restaurant.branding(),restaurant.serviceType());
     }
 
 }

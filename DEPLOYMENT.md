@@ -194,3 +194,9 @@ Issue a paid PDF using an authorized cashier, manager or owner account. The PDF 
 On a phone, scan an active table QR and an active pickup QR. Add two dishes, use search, and reload. Temporarily disconnect and reconnect with the cart open. Check that eligible items and notes survive, and that menu retry, cart actions and categories are above the phone’s safe area. Repeat with an inactive table QR and a paused pickup branch, then re-enable pickup and use Retry.
 
 Change one cart price and mark another dish sold out before confirming a fresh order. Verify that the old displayed total cannot submit a new quote, current prices appear after refresh, and the available items remain. A previously issued pickup payment quote keeps its original amount for recovery. Check the shown amount before resuming payment or edit the cart to request a new quote.
+
+### Guest service-mode smoke test
+
+- Open the public menu for a table-service branch. Scan a table QR and verify the active visit, request water, and accept or complete the request in the staff workspace. Open the current visit bill. After closing the visit, verify a new party does not see the earlier request.
+- Open the public menu for an enabled self-service branch. Select **Order and pay**, complete a test-mode payment, and check tracking through counter collection. Confirm the guest navigation has no Service tab.
+- Confirm the branch's self-service menu is unavailable in table-service mode. Confirm table assistance and visit billing reject requests for a restaurant in self-service mode.

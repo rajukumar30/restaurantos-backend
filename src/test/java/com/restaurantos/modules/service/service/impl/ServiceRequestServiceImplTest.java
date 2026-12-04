@@ -1,5 +1,6 @@
 package com.restaurantos.modules.service.service.impl;
 import com.restaurantos.modules.service.dto.ServiceRequestDto.*;
+import com.restaurantos.modules.orders.dto.CheckoutDto.Scope;
 import com.restaurantos.modules.service.repository.ServiceRequestDao;
 import com.restaurantos.modules.staff.TenantAccessService;
 import com.restaurantos.modules.platform.TenantFeatureAccess;
@@ -16,16 +17,16 @@ class ServiceRequestServiceImplTest {
  private final ServiceRequestServiceImpl service=new ServiceRequestServiceImpl(dao,access,features,mock(RealtimeEventPublisher.class));
  @Test void deniesGuestServiceRequestBeforeAnyWriteWhenFeatureIsDisabled(){
   UUID table=UUID.randomUUID(),tenant=UUID.randomUUID(),branch=UUID.randomUUID();
-  when(dao.tables("qr")).thenReturn(List.of(new TableInfo(table,tenant,branch)));
+  var visit = new Scope(tenant,branch,table,UUID.randomUUID());
   doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN))
    .when(features).require(tenant,"SERVICE_REQUESTS");
-  assertThrows(ResponseStatusException.class,()->service.create("qr",new CreateRequest("WATER",null)));
-  verify(dao,never()).lockTable(any());
+  assertThrows(ResponseStatusException.class,()->service.create(visit,new CreateRequest("WATER",null)));
   verify(dao,never()).insert(any(),any(),any());
  }
  @Test void deniesStaffServiceRequestsBeforeReadingTenantData(){
   UUID tenant=UUID.randomUUID(),branch=UUID.randomUUID();
   org.springframework.security.core.Authentication auth=mock(org.springframework.security.core.Authentication.class);
+  when(dao.tableService(tenant)).thenReturn(true);
   doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN))
    .when(features).require(tenant,"SERVICE_REQUESTS");
   assertThrows(ResponseStatusException.class,()->service.staffList(tenant,branch,auth));
@@ -33,18 +34,17 @@ class ServiceRequestServiceImplTest {
   verify(dao,never()).staffList(any(),any());
  }
  @Test void rejectsInvalidQr(){
-  assertThrows(ResponseStatusException.class,()->service.create("bad",new CreateRequest("WATER",null)));
+  assertThrows(ResponseStatusException.class,()->service.availability("bad"));
   verify(dao,never()).insert(any(),any(),any());
  }
  @Test void rejectsUnsupportedRequestType(){
   UUID table=UUID.randomUUID(),tenant=UUID.randomUUID(),branch=UUID.randomUUID();
-  when(dao.tables("qr")).thenReturn(List.of(new TableInfo(table,tenant,branch)));
-  assertThrows(ResponseStatusException.class,()->service.create("qr",new CreateRequest("UNKNOWN",null)));
-  verify(dao,never()).lockTable(any());
+  var visit = new Scope(tenant,branch,table,UUID.randomUUID());
+  assertThrows(ResponseStatusException.class,()->service.create(visit,new CreateRequest("UNKNOWN",null)));
  }
  @Test void rejectsOtherWithoutNotes(){
   UUID table=UUID.randomUUID(),tenant=UUID.randomUUID(),branch=UUID.randomUUID();
-  when(dao.tables("qr")).thenReturn(List.of(new TableInfo(table,tenant,branch)));
-  assertThrows(ResponseStatusException.class,()->service.create("qr",new CreateRequest("OTHER",null)));
+  var visit = new Scope(tenant,branch,table,UUID.randomUUID());
+  assertThrows(ResponseStatusException.class,()->service.create(visit,new CreateRequest("OTHER",null)));
  }
 }

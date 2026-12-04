@@ -19,20 +19,20 @@ public class ServiceRequestController {
  @Transactional
  @PostMapping("/api/v1/public/qr/{qrToken}/service-requests")
  public ApiResponse<ServiceRequest> create(@PathVariable String qrToken,@Valid @RequestBody CreateRequest request,@RequestHeader(value="X-Dining-Session",required=false) String session){
-  dining.require(qrToken,session,true,false);
-  return ApiResponse.success("Staff has been notified",service.create(qrToken,request));
+  var visit=dining.require(qrToken,session,true,false);
+  return ApiResponse.success("Staff has been notified",service.create(visit.scope(),request));
  }
  @Transactional
  @GetMapping("/api/v1/public/qr/{qrToken}/service-requests")
  public ApiResponse<List<ServiceRequest>> guestList(@PathVariable String qrToken,@RequestHeader(value="X-Dining-Session",required=false) String session){
-  dining.require(qrToken,session,false,false);
-  return ApiResponse.success("Active service requests",service.guestList(qrToken));
+  var visit=dining.require(qrToken,session,false,false);
+  return ApiResponse.success("Active service requests",service.guestList(visit.scope()));
  }
  @Transactional
  @PatchMapping("/api/v1/public/qr/{qrToken}/service-requests/{requestId}/cancel")
  public ApiResponse<ServiceRequest> cancel(@PathVariable String qrToken,@PathVariable UUID requestId,@RequestHeader(value="X-Dining-Session",required=false) String session){
-  dining.require(qrToken,session,true,false);
-  return ApiResponse.success("Request cancelled",service.cancel(qrToken,requestId));
+  var visit=dining.require(qrToken,session,true,false);
+  return ApiResponse.success("Request cancelled",service.cancel(visit.scope(),requestId));
  }
  @GetMapping("/api/v1/tenants/{tenantId}/service-requests")
  public ApiResponse<List<ServiceRequest>> staffList(@PathVariable UUID tenantId,@RequestParam UUID branchId,Authentication auth){

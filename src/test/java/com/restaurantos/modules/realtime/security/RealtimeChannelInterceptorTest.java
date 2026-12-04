@@ -33,6 +33,7 @@ class RealtimeChannelInterceptorTest {
     private TenantFeatureAccess features;
     private RealtimeChannelInterceptor interceptor;
     private OrderQueryDao orders;
+    private ServiceRequestDao serviceRequests;
     private final UUID user = UUID.randomUUID();
     private final UUID tenant = UUID.randomUUID();
     private final UUID branch = UUID.randomUUID();
@@ -48,7 +49,8 @@ class RealtimeChannelInterceptorTest {
         access = mock(TenantAccessDao.class);
         features = mock(TenantFeatureAccess.class);
         orders = mock(OrderQueryDao.class);
-        interceptor = new RealtimeChannelInterceptor(jwt, auth, admins, access, features, orders, mock(ServiceRequestDao.class),mock(com.restaurantos.modules.dining.service.DiningSessionService.class), mock(com.restaurantos.modules.auth.PlatformAdminMfa.class));
+        serviceRequests = mock(ServiceRequestDao.class);
+        interceptor = new RealtimeChannelInterceptor(jwt, auth, admins, access, features, orders, serviceRequests,mock(com.restaurantos.modules.dining.service.DiningSessionService.class), mock(com.restaurantos.modules.auth.PlatformAdminMfa.class));
     }
 
     private org.springframework.messaging.Message<byte[]> message(StompHeaderAccessor headers) {
@@ -107,7 +109,10 @@ class RealtimeChannelInterceptorTest {
         when(access.activeBranchExists(tenant, branch)).thenReturn(true);
         when(access.hasPermission(user, tenant, branch, "orders:read")).thenReturn(true);
         when(features.enabled(tenant, "SERVICE_REQUESTS")).thenReturn(true);
+        when(serviceRequests.tableService(tenant)).thenReturn(true);
         assertNotNull(interceptor.preSend(message(headers), null));
+        when(serviceRequests.tableService(tenant)).thenReturn(false);
+        assertThrows(SecurityException.class, () -> interceptor.preSend(message(headers), null));
     }
 
     @Test

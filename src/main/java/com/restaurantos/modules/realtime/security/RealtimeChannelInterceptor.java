@@ -208,7 +208,8 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
             }
             if (!access.activeBranchExists(tenantId, branchId)
                     || !access.hasPermission(userId, tenantId, branchId, "billing".equals(topic) ? "payments:read" : "orders:read")
-                    || (!"billing".equals(topic) && !features.enabled(tenantId, "service-requests".equals(topic) ? "SERVICE_REQUESTS" : "GUEST_ORDERING")))
+                    || (!"billing".equals(topic) && !features.enabled(tenantId, "service-requests".equals(topic) ? "SERVICE_REQUESTS" : "GUEST_ORDERING"))
+                    || ("service-requests".equals(topic) && !serviceRequests.tableService(tenantId)))
                 throw new SecurityException("Subscription access denied");
         } else if (command == StompCommand.SEND) {
             // Clients never publish events directly; business mutations use authenticated REST.

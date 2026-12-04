@@ -61,7 +61,10 @@ public class RealtimeEventPublisherImpl implements RealtimeEventPublisher {
                         messaging.convertAndSend("/topic/guest/branches/" + event.branchId() + "/menu", event);
                     }
                     if ("service-requests".equals(topic) && event.payload().containsKey("tableId")) {
-                        messaging.convertAndSend("/topic/guest/tables/" + event.payload().get("tableId") + "/service-requests", event);
+                        var tableId = java.util.UUID.fromString(event.payload().get("tableId"));
+                        messaging.convertAndSend("/topic/guest/tables/" + tableId + "/service-requests",
+                            new RealtimeEvent(event.eventId(), "SERVICE_REQUESTS_CHANGED", event.tenantId(),
+                                event.branchId(), tableId, 1, event.occurredAt(), java.util.Map.of()));
                     }
                     if ("orders".equals(topic)) {
                         messaging.convertAndSend("/topic/tenants/" + event.tenantId()
