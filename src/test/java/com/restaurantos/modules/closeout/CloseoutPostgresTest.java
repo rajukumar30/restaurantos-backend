@@ -35,26 +35,23 @@ class CloseoutPostgresTest {
         var service = new CloseoutService(new CloseoutDao(new NamedParameterJdbcTemplate(source)),
                 new TenantAccessService(new TenantAccessDao(jdbc)),new StaffBillingDao(jdbc));
         UUID tenant=UUID.randomUUID(), branch=UUID.randomUUID(), otherBranch=UUID.randomUUID(), actor=UUID.randomUUID();
-        UUID membership=UUID.randomUUID(), role=UUID.randomUUID(), pickup=UUID.randomUUID();
-        jdbc.update("INSERT INTO tenants(id,name,slug,subdomain) VALUES(?,'Fixture',?,?)",tenant,tenant.toString(),tenant.toString());
-        jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Main','A'),(?,?,'Other','B')",
-                branch,tenant,otherBranch,tenant);
+        UUID pickup=UUID.randomUUID(), tableTenant=UUID.randomUUID(), tableBranch=UUID.randomUUID();
         jdbc.update("INSERT INTO app_users(id,name,email,password_hash) VALUES(?,'Fixture',?,'disabled')",actor,actor+"@example.invalid");
-        jdbc.update("INSERT INTO tenant_users(id,tenant_id,user_id) VALUES(?,?,?)",membership,tenant,actor);
-        jdbc.update("INSERT INTO branch_users(tenant_id,branch_id,tenant_user_id) VALUES(?,?,?)",tenant,branch,membership);
-        jdbc.update("INSERT INTO roles(id,tenant_id,role_key,display_name) VALUES(?,?,'CASHIER','Cashier')",role,tenant);
-        jdbc.update("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE permission_key='payments:read'",role);
-        jdbc.update("INSERT INTO user_roles(tenant_id,tenant_user_id,role_id,branch_id) VALUES(?,?,?,?)",tenant,membership,role,branch);
+        grantCashier(jdbc,tenant,branch,actor,"SELF_SERVICE_DINE_IN");
+        grantCashier(jdbc,tableTenant,tableBranch,actor,"TABLE_SERVICE");
+        jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Other','B')",otherBranch,tenant);
         var auth = new UsernamePasswordAuthenticationToken(actor,null);
         addPickup(jdbc,pickup,tenant,branch,12_000);
         addPickup(jdbc,UUID.randomUUID(),tenant,otherBranch,20_000);
-        addCashVisit(jdbc,tenant,branch,actor);
+        addCashVisit(jdbc,tableTenant,tableBranch,actor);
         Instant now=Instant.now(), from=now.minusSeconds(300), to=now.plusSeconds(300);
         assertEquals(403, assertThrows(ResponseStatusException.class,
                 () -> service.report(tenant,otherBranch,from,to,0,0,auth)).getStatusCode().value());
         Report before = service.report(tenant,branch,from,to,0,0,auth);
-        assertEquals(new Totals(23_000,1_000,12_000,10_000,0,0,0,0),before.totals());
-        assertEquals(2,before.payments().size());
+        assertEquals(new Totals(12_000,0,12_000,0,0,0,0,0),before.totals());
+        assertEquals(1,before.payments().size());
+        assertEquals(new Totals(11_000,1_000,0,10_000,0,0,0,0),
+                service.report(tableTenant,tableBranch,from,to,0,0,auth).totals());
 
         UUID id = UUID.randomUUID();
         var request = new RequestRefund(id,Source.PICKUP,pickup,2_000,Reason.ORDER_ISSUE);
@@ -69,14 +66,25 @@ class CloseoutPostgresTest {
         var completed = new UpdateRefund(Status.COMPLETED,null,now.truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
         assertEquals(Status.COMPLETED, tx.execute(s -> service.update(tenant,branch,id,completed,auth)).status());
         assertEquals(Status.COMPLETED, tx.execute(s -> service.update(tenant,branch,id,completed,auth)).status());
-        var observation = new RecordObservation(from,to,12_000L,10_000L,2_000L,0L,"shift-fixture");
+        var observation = new RecordObservation(from,to,12_000L,0L,2_000L,0L,"shift-fixture");
         tx.executeWithoutResult(s -> service.record(tenant,branch,observation,auth));
 
         Report after = service.report(tenant,branch,from,to,0,0,auth);
-        assertEquals(new Totals(23_000,1_000,12_000,10_000,2_000,0,0,0),after.totals());
+        assertEquals(new Totals(12_000,0,12_000,0,2_000,0,0,0),after.totals());
         assertEquals("shift-fixture",after.observation().reference());
         assertEquals(after.totals().electronicRefundsPaise(),after.observation().electronicRefundsPaise());
         assertEquals(1,after.refunds().size());
+    }
+
+    private void grantCashier(JdbcTemplate jdbc, UUID tenant, UUID branch, UUID actor, String mode) {
+        UUID membership=UUID.randomUUID(), role=UUID.randomUUID();
+        jdbc.update("INSERT INTO tenants(id,name,slug,subdomain,service_type) VALUES(?,'Fixture',?,?,?)",tenant,tenant.toString(),tenant.toString(),mode);
+        jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Main','A')",branch,tenant);
+        jdbc.update("INSERT INTO tenant_users(id,tenant_id,user_id) VALUES(?,?,?)",membership,tenant,actor);
+        jdbc.update("INSERT INTO branch_users(tenant_id,branch_id,tenant_user_id) VALUES(?,?,?)",tenant,branch,membership);
+        jdbc.update("INSERT INTO roles(id,tenant_id,role_key,display_name) VALUES(?,?,'CASHIER','Cashier')",role,tenant);
+        jdbc.update("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE permission_key='payments:read'",role);
+        jdbc.update("INSERT INTO user_roles(tenant_id,tenant_user_id,role_id,branch_id) VALUES(?,?,?,?)",tenant,membership,role,branch);
     }
 
     private void addPickup(JdbcTemplate jdbc, UUID id, UUID tenant, UUID branch, long amount) {
