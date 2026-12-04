@@ -30,6 +30,75 @@ class PickupPostgresTest {
         Flyway.configure().dataSource(System.getenv("ORVILO_TEST_DATABASE"), "orvilo", "test").load().migrate();
     }
 
+    @Test void rotatesInBatchesAndRecoversHistoricalCiphertext() {
+        var source = new DriverManagerDataSource(System.getenv("ORVILO_TEST_DATABASE"), "orvilo", "test");
+        var jdbc = new JdbcTemplate(source);
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        var json = new ObjectMapper();
+        byte[] testKey = new byte[32];
+        var base64 = java.util.Base64.getEncoder();
+        String previous = base64.encodeToString(testKey);
+        testKey[0] = 1;
+        String current = base64.encodeToString(testKey);
+        String oldKey = "\"previous\":\"" + previous + "\"";
+        String newKey = "\"current\":\"" + current + "\"";
+        var historical = new PickupContactEncryption(json, "{" + oldKey + "}", "previous");
+        var rotated = new PickupContactEncryption(json, "{" + oldKey + "," + newKey + "}", "current");
+        var currentOnly = new PickupContactEncryption(json, "{" + newKey + "}", "current");
+        var oldDao = new PickupDao(jdbc, historical);
+        var newDao = new PickupDao(jdbc, rotated);
+        UUID tenant = UUID.randomUUID(), branch = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO tenants(id,name,slug,subdomain,service_type)
+                VALUES(?,'Key rotation fixture',?,?,'SELF_SERVICE_DINE_IN')
+                """, tenant, tenant.toString(), tenant.toString());
+        jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Test','KEYS')", branch, tenant);
+        var contact = new Contact("Synthetic key rotation guest", "+919876543210");
+        UUID first = UUID.randomUUID(), second = UUID.randomUUID(), fresh = UUID.randomUUID();
+        storeContact(oldDao, first, tenant, branch, contact);
+        storeContact(oldDao, second, tenant, branch, contact);
+        storeContact(newDao, fresh, tenant, branch, contact);
+        String backup = storedContact(jdbc, first);
+        String newWrite = storedContact(jdbc, fresh);
+
+        assertEquals(contact, rotated.decrypt(tenant, branch, first, backup));
+        assertEquals(contact, rotated.decrypt(tenant, branch, fresh, newWrite));
+        assertThrows(IllegalStateException.class, () -> rotated.decrypt(UUID.randomUUID(), branch, first, backup));
+        assertThrows(IllegalStateException.class, () -> new PickupContactRotation(newDao, currentOnly, "previous", "0 * * * * *"));
+        assertThrows(IllegalStateException.class, () -> newDao.rotateContacts("current", 1));
+
+        int firstBatch = tx.execute(s -> newDao.rotateContacts("previous", 1));
+        int secondBatch = tx.execute(s -> newDao.rotateContacts("previous", 1));
+        int completed = tx.execute(s -> newDao.rotateContacts("previous", 1));
+        assertEquals(1, firstBatch);
+        assertEquals(1, secondBatch);
+        assertEquals(0, completed);
+        assertEquals(newWrite, storedContact(jdbc, fresh));
+        for (UUID id : List.of(first, second)) {
+            String ciphertext = storedContact(jdbc, id);
+            assertTrue(ciphertext.startsWith("v1:current:"));
+            assertEquals(contact, currentOnly.decrypt(tenant, branch, id, ciphertext));
+        }
+
+        // Restore the historical copy to its original row and retain its original data scope.
+        jdbc.update("UPDATE pickup_orders SET guest_contact_ciphertext=? WHERE id=?", backup, first);
+        String restored = storedContact(jdbc, first);
+        assertThrows(IllegalStateException.class, () -> currentOnly.decrypt(tenant, branch, first, restored));
+        assertEquals(contact, rotated.decrypt(tenant, branch, first, restored));
+        int recovered = tx.execute(s -> newDao.rotateContacts("previous", 1));
+        assertEquals(1, recovered);
+        assertEquals(contact, currentOnly.decrypt(tenant, branch, first, storedContact(jdbc, first)));
+    }
+
+    private void storeContact(PickupDao dao, UUID id, UUID tenant, UUID branch, Contact contact) {
+        String token = id.toString().replace("-", "").repeat(2);
+        assertTrue(dao.insert(id, tenant, branch, token, token, "test-rotation", 100, contact, null));
+    }
+
+    private String storedContact(JdbcTemplate jdbc, UUID id) {
+        return jdbc.queryForObject("SELECT guest_contact_ciphertext FROM pickup_orders WHERE id=?", String.class, id);
+    }
+
     @Test void releasesOnlyVerifiedPaymentAndAllowsPartialCollection() {
         var source = new DriverManagerDataSource(System.getenv("ORVILO_TEST_DATABASE"), "orvilo", "test");
         var jdbc = new JdbcTemplate(source);

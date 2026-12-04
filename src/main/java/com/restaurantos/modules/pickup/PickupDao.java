@@ -17,6 +17,7 @@ class PickupDao {
     record CheckoutRow(UUID id, UUID branchId, String gatewayOrder, String merchantKey, long amount,
                        boolean paid, String cartHash) {}
     private record LegacyContact(UUID id, UUID tenant, UUID branch, Contact contact) {}
+    private record EncryptedContact(UUID id, UUID tenant, UUID branch, String ciphertext) {}
     private final JdbcTemplate jdbc;
     private final PickupContactEncryption encryption;
 
@@ -81,6 +82,26 @@ class PickupDao {
                     UPDATE pickup_orders SET guest_contact_ciphertext=?, guest_name=NULL, guest_phone=NULL
                     WHERE tenant_id=? AND branch_id=? AND id=? AND guest_contact_ciphertext IS NULL
                     """, stored, row.tenant(), row.branch(), row.id());
+        }
+        return rows.size();
+    }
+
+    int rotateContacts(String sourceKey, int limit) {
+        encryption.requireRotationSource(sourceKey);
+        var rows = jdbc.query("""
+                SELECT id, tenant_id, branch_id, guest_contact_ciphertext
+                FROM pickup_orders
+                WHERE guest_contact_ciphertext IS NOT NULL AND split_part(guest_contact_ciphertext, ':', 2)=?
+                ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED
+                """, (rs, n) -> new EncryptedContact(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getObject(3, UUID.class), rs.getString(4)), sourceKey, limit);
+        for (var row : rows) {
+            var contact = encryption.decrypt(row.tenant(), row.branch(), row.id(), row.ciphertext());
+            var replacement = encryption.encrypt(row.tenant(), row.branch(), row.id(), contact);
+            jdbc.update("""
+                    UPDATE pickup_orders SET guest_contact_ciphertext=?
+                    WHERE tenant_id=? AND branch_id=? AND id=?
+                    """, replacement, row.tenant(), row.branch(), row.id());
         }
         return rows.size();
     }

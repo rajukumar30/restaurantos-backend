@@ -55,3 +55,5 @@ orvilo:
     contact-keys: ${PICKUP_CONTACT_KEYS:}
     contact-write-key: ${PICKUP_CONTACT_WRITE_KEY:}
     contact-backfill-cron: ${PICKUP_CONTACT_BACKFILL_CRON:-}
+    contact-rotate-from-key: ${PICKUP_CONTACT_ROTATE_FROM_KEY:}
+    contact-rotation-cron: ${PICKUP_CONTACT_ROTATION_CRON:-}

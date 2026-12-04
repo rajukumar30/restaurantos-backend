@@ -22,6 +22,8 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 | `PICKUP_CONTACT_KEYS` | Before encrypted pickup writes | Secret JSON object mapping key IDs to Base64-encoded 32-byte AES keys. Supply all keys needed to read existing ciphertext. |
 | `PICKUP_CONTACT_WRITE_KEY` | To enable encrypted pickup writes | Key ID present in `PICKUP_CONTACT_KEYS`. Leave blank during the initial compatibility deployment. |
 | `PICKUP_CONTACT_BACKFILL_CRON` | To migrate historical contacts | Spring cron in UTC. Defaults to disabled. Enable only when every instance can read ciphertext and has the active write key. |
+| `PICKUP_CONTACT_ROTATE_FROM_KEY` | To migrate encrypted contacts to a new key | ID of a previous read key. It must differ from the active write key. |
+| `PICKUP_CONTACT_ROTATION_CRON` | To run the key migration | Spring cron in UTC. Defaults to disabled. Enable after all writers have switched to the new key. |
 
 Workspace tokens issued before the issuer, audience and session ID rollout require a fresh login. Keep the signing secret, issuer and audience consistent across instances of the same environment. Deploy the backend migration and logout endpoint before the workspace frontend.
 
@@ -39,7 +41,25 @@ Do not commit production secrets or place them in frontend environment variables
    WHERE guest_contact_ciphertext IS NULL AND guest_name IS NOT NULL;
    ```
 
-Keep all keys required for decryption available to the running backend. Once any row has ciphertext, roll back only to a version that can read it. Key rotation, retained backups, and removing the legacy columns are separate release steps.
+Keep all keys required for decryption available to the running backend. Once any row has ciphertext, roll back only to a version that can read it. Removing the legacy columns is a separate release step.
+
+## Rotate and recover pickup contact keys
+
+Store the `PICKUP_CONTACT_KEYS` JSON in a managed secret store. In Azure, resolve it through an App Service Key Vault reference. Give the backend managed identity permission to read the required secret values and keep vault administration with the deployment operator. Use separate staging and production vaults or managed secret stores, distinct keys, and slot-specific settings where applicable. Keep key IDs stable and never replace key material under an existing ID.
+
+1. Generate a fresh 32-byte key for the target environment and give it a new ID. Add it to the read set alongside the previous key. Keep the current write key during this deployment. Verify that all backend instances have loaded the expanded set before the next step. Pin a specific Key Vault secret version during a coordinated rollout so instances load the same configuration.
+2. Set the new `PICKUP_CONTACT_WRITE_KEY` on all backend instances. Verify that new orders use the new key and that authorized reads still work for both versions. Keep rollback builds able to read both keys.
+3. Set `PICKUP_CONTACT_ROTATE_FROM_KEY` to the old ID and enable `PICKUP_CONTACT_ROTATION_CRON`. The job rewrites at most 100 orders per transaction and can resume after a restart. Use the count by key ID below to verify progress. A failed batch rolls back. Investigate repeated failures in staging using sanitized diagnostics.
+
+   ```sql
+   SELECT split_part(guest_contact_ciphertext, ':', 2) AS key_id, COUNT(*)
+   FROM pickup_orders
+   WHERE guest_contact_ciphertext IS NOT NULL
+   GROUP BY 1;
+   ```
+
+4. Confirm the source key count reaches zero, review unexpected key IDs, then disable the rotation schedule. Keep the previous key recoverable for as long as a retained backup or recovery copy can still contain ciphertext written with it.
+5. Rehearse recovery using an isolated database restore and the matching key IDs from the managed store. Verify both authorized reads and rejection when a required historical key is unavailable. Keep the recovered key available only to the authorized recovery environment. Record the result with the data and backup owners before retiring a previous key or managed secret version.
 
 ## Verify transport settings before a release
 

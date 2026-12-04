@@ -42,7 +42,9 @@ class PickupContactEncryption {
                     byte[] key = Base64.getDecoder().decode(entry.getValue());
                     if (!entry.getKey().matches("[A-Za-z0-9_-]{1,40}") || key.length != 32)
                         throw new IllegalArgumentException();
-                    loaded.put(entry.getKey(), new SecretKeySpec(key, "AES"));
+                    var secret = new SecretKeySpec(key, "AES");
+                    if (loaded.containsValue(secret)) throw new IllegalArgumentException();
+                    loaded.put(entry.getKey(), secret);
                 }
             }
             if (!writeKey.isEmpty() && !loaded.containsKey(writeKey)) throw new IllegalArgumentException();
@@ -54,6 +56,12 @@ class PickupContactEncryption {
 
     boolean writesEncrypted() {
         return !writeKey.isEmpty();
+    }
+
+    void requireRotationSource(String sourceKey) {
+        if (!writesEncrypted() || writeKey.equals(sourceKey) || !keys.containsKey(sourceKey)) {
+            throw new IllegalStateException("Pickup contact rotation requires distinct configured source and write keys");
+        }
     }
 
     String encrypt(UUID tenant, UUID branch, UUID order, Contact contact) {
