@@ -67,13 +67,18 @@ public class OrderSecurityService{
  @Transactional public OrderReceipt submit(String qr,String token,PlaceOrderRequest request,String idempotencyKey){
   var v=dining.requireOrdering(qr,token,true,true);var s=v.scope();var mode=dao.settings(s.tenant(),s.branch());
   if("SECURE".equals(mode.mode())&&!v.verified())throw forbidden("Enter the dining code to continue.");
-  String key=dining.orderKey(v,idempotencyKey),json=json(request),digest=hash(json);
+  String key=dining.orderKey(v,idempotencyKey);
+  // The displayed total is a precondition for a new order, not part of the retry identity.
+  String json=json(new PlaceOrderRequest(request.items(),request.customerName(),request.customerPhone(),
+      request.notes(),request.couponCode())),digest=hash(json);
   var old=dao.replay(s,key);if(old.isPresent()){var x=old.get();if(!x.sessionId().equals(v.sessionId())&&!v.verified()||!x.hash().equals(digest))throw conflict("Submission key already used.");if("APPROVED".equals(x.status()))return placement.placeChecked(qr,request,key,s.visit(),x.review().id(),null);return new OrderReceipt(x.review().id(),x.review().orderNumber(),x.review().tableName(),x.review().total(),"PENDING".equals(x.status())&&x.review().expiresAt().isAfter(Instant.now())?"AWAITING_REVIEW":"CANCELLED");}
   // Existing accepted-order retries must never enter review or consume the Express limit twice.
   if(sessions.repeated(v,key))return placement.placeChecked(qr,request,key,s.visit(),null,null);
   dining.checkOrderLimits(v,request.items().stream().mapToLong(l->l.quantity()).sum(),request.items().size(),key);
-  if("SECURE".equals(mode.mode())){var receipt=placement.placeChecked(qr,request,key,s.visit(),null,null);dining.recordOrder(v,receipt.orderId());return receipt;}
+  if("SECURE".equals(mode.mode())){var receipt=placement.placeChecked(qr,request,key,s.visit(),null,request.expectedTotal());dining.recordOrder(v,receipt.orderId());return receipt;}
   var quote=quote(s,request);
+  if(request.expectedTotal()!=null&&quote.total().compareTo(request.expectedTotal())!=0)
+   throw conflict("Menu prices changed. Review and resubmit the order.");
   String reason=reviewReason(mode,v.verified(),quote.total(),quote.units(),v.verified()?BigDecimal.ZERO:dao.unverifiedTotal(s.visit()));
   if(reason==null){var receipt=placement.placeChecked(qr,request,key,s.visit(),null,quote.total());dining.recordOrder(v,receipt.orderId());if(!v.verified())dao.markUnverified(v,receipt.orderId());return receipt;}
   if(dao.pending(s.visit())>=6||dao.recentRequests(s.visit())>=6)throw limit();

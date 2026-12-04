@@ -136,6 +136,18 @@ class PickupPostgresTest {
                 new CheckoutRequest(List.of(new Choice(soldOut, 1)), "Test Guest", "+919876543210", "No chilli"))));
         assertThrows(ResponseStatusException.class, () -> tx.execute(s -> service.checkout(branch, token,
                 new CheckoutRequest(request.items(), " ", request.guestPhone(), null))));
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> service.menu(UUID.randomUUID())).getStatusCode().value());
+        assertEquals(branch, service.menu(branch).branchId());
+        jdbc.update("UPDATE branches SET pickup_enabled=false WHERE id=?",branch);
+        assertEquals(423, assertThrows(ResponseStatusException.class,
+                () -> service.menu(branch)).getStatusCode().value());
+        jdbc.update("UPDATE branches SET pickup_enabled=true WHERE id=?",branch);
+        var stale = new CheckoutRequest(request.items(),request.guestName(),request.guestPhone(),request.notes(),17_999L);
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> service.checkout(branch,token,stale)).getStatusCode().value());
+        verify(gateway, never()).createOrder(any(),any(),anyLong(),anyString());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM pickup_orders WHERE branch_id=?",Integer.class,branch));
         when(gateway.createOrder(eq(merchant), any(), eq(18000L), eq("INR")))
                 .thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.BAD_GATEWAY));
         assertThrows(ResponseStatusException.class, () -> service.checkout(branch, token, request));

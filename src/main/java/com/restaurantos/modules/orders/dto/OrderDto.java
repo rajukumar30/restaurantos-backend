@@ -10,7 +10,15 @@ public final class OrderDto {
                                     @NotBlank @Size(min = 2, max = 120) @Pattern(regexp=InputRules.SINGLE_LINE,message="Control characters are not allowed") String customerName,
                                     @NotBlank @Pattern(regexp = "\\+91[6-9][0-9]{9}") String customerPhone,
                                     @Size(max = 500) String notes,
-                                    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) @Pattern(regexp="[A-Z0-9_-]{3,40}") String couponCode) {public PlaceOrderRequest(List<OrderLineRequest> items,String customerName,String customerPhone,String notes){this(items,customerName,customerPhone,notes,null);}}
+                                    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) @Pattern(regexp="[A-Z0-9_-]{3,40}") String couponCode,
+                                    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) @Positive @Digits(integer=10,fraction=2) BigDecimal expectedTotal) {
+        public PlaceOrderRequest(List<OrderLineRequest> items,String customerName,String customerPhone,String notes,String couponCode){
+            this(items,customerName,customerPhone,notes,couponCode,null);
+        }
+        public PlaceOrderRequest(List<OrderLineRequest> items,String customerName,String customerPhone,String notes){
+            this(items,customerName,customerPhone,notes,null);
+        }
+    }
     public record OrderLineRequest(@NotNull UUID menuItemId, @Min(1) @Max(20) int quantity) {}
     public record UpdateOrderStatusRequest(@NotNull UUID branchId, @NotNull @Size(max = 20) String status) {}
     public record OrderReceipt(UUID orderId, String orderNumber, String tableName,

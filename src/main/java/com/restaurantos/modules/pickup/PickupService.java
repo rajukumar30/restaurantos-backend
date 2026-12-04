@@ -49,7 +49,14 @@ public class PickupService {
     }
 
     RestaurantMenu menu(UUID branch) {
-        var settings = openBranch(branch, false);
+        var settings = branch(branch, false);
+        if (!settings.selfService()) {
+            throw error(HttpStatus.NOT_FOUND, "This pickup QR code is unavailable.");
+        }
+        if (!settings.enabled() || gateway.merchant(branch) == null) {
+            throw error(HttpStatus.LOCKED, "This branch has paused pickup orders.");
+        }
+        features.require(settings.tenantId(), "GUEST_ORDERING");
         return menus.getMenu(settings.slug(), branch);
     }
 
@@ -98,6 +105,9 @@ public class PickupService {
             return new Line(choice, item, item.price().movePointRight(2).longValueExact());
         }).toList();
         long amount = lines.stream().mapToLong(line -> line.unitPrice() * line.choice().quantity()).sum();
+        if (request.expectedAmountPaise() != null && amount != request.expectedAmountPaise()) {
+            throw error(HttpStatus.CONFLICT, "Menu prices changed. Review the new total before paying.");
+        }
         if (amount < 100) {
             throw error(HttpStatus.BAD_REQUEST, "The pickup order total must be at least ₹1.");
         }
@@ -285,8 +295,11 @@ public class PickupService {
 
     private PickupDao.Branch openBranch(UUID branch, boolean lock) {
         var settings = branch(branch, lock);
-        if (!settings.selfService() || !settings.enabled() || gateway.merchant(branch) == null) {
-            throw error(HttpStatus.NOT_FOUND, "QR pickup is unavailable at this branch.");
+        if (!settings.selfService()) {
+            throw error(HttpStatus.NOT_FOUND, "This pickup QR code is unavailable.");
+        }
+        if (!settings.enabled() || gateway.merchant(branch) == null) {
+            throw error(HttpStatus.LOCKED, "This branch has paused pickup orders.");
         }
         features.require(settings.tenantId(), "GUEST_ORDERING");
         return settings;

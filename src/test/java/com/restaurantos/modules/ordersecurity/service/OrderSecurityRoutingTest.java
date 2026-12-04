@@ -47,4 +47,24 @@ class OrderSecurityRoutingTest {
  @Test void strictOrderIsHeldAndNeverPlaced(){setup("STRICT",true);var receipt=service.submit("qr","token",request,key);assertEquals("AWAITING_REVIEW",receipt.status());verifyNoInteractions(placement);verify(dao).insert(any(),eq(receipt.orderId()),eq(receipt.orderNumber()),eq(key),anyString(),anyString(),eq(new BigDecimal("100")),anyString(),anyString(),any());}
  @Test void expressLowValueOrderIsScopedAndMarkedUnverified(){setup("EXPRESS",false);UUID order=UUID.randomUUID();when(placement.placeChecked("qr",request,key,scope.visit(),null,new BigDecimal("100"))).thenReturn(new OrderReceipt(order,"R1","Table 1",new BigDecimal("100"),"NEW"));assertEquals("NEW",service.submit("qr","token",request,key).status());verify(dao).markUnverified(new Visit(scope,session,"OPEN",false),order);}
  @Test void expressCumulativeCapHoldsOrderOutsideBill(){setup("EXPRESS",false);when(dao.unverifiedTotal(scope.visit())).thenReturn(new BigDecimal("1950"));assertEquals("AWAITING_REVIEW",service.submit("qr","token",request,key).status());verifyNoInteractions(placement);}
+ @Test void changedPriceDoesNotCreateAnExpressOrStrictOrder() {
+  for(String mode : List.of("EXPRESS","STRICT")) {
+   setup(mode,true);
+   var stale=new PlaceOrderRequest(request.items(),request.customerName(),request.customerPhone(),null,null,new BigDecimal("95"));
+   assertEquals(409,assertThrows(ResponseStatusException.class,()->service.submit("qr","token",stale,key)).getStatusCode().value());
+  }
+  verifyNoInteractions(placement);
+  verify(dao,never()).insert(any(),any(),any(),any(),any(),any(),any(),any(),any(),any());
+ }
+ @Test void secureOrderProtectsDisplayedTotalAndAnAcceptedRetryIgnoresIt() {
+  setup("SECURE",true);
+  var guard=new PlaceOrderRequest(request.items(),request.customerName(),request.customerPhone(),null,null,new BigDecimal("95"));
+  var visit=new Visit(scope,session,"OPEN",true);
+  var accepted=new OrderReceipt(UUID.randomUUID(),"R1","Table 1",new BigDecimal("95"),"NEW");
+  when(placement.placeChecked("qr",guard,key,scope.visit(),null,guard.expectedTotal())).thenReturn(accepted);
+  assertEquals(accepted,service.submit("qr","token",guard,key));
+  when(sessions.repeated(visit,key)).thenReturn(true);
+  when(placement.placeChecked("qr",guard,key,scope.visit(),null,null)).thenReturn(accepted);
+  assertEquals(accepted,service.submit("qr","token",guard,key));
+ }
 }

@@ -13,7 +13,12 @@ public final class PickupDto {
     public record Choice(@NotNull UUID itemId, @Min(1) @Max(20) int quantity) {}
     public record CheckoutRequest(@NotEmpty @Size(max = 30) List<@NotNull @Valid Choice> items,
                                   @Size(max = 120) @Pattern(regexp = InputRules.SINGLE_LINE) String guestName,
-                                  @Pattern(regexp = "\\+91[6-9][0-9]{9}") String guestPhone, @Size(max = 500) String notes) {}
+                                  @Pattern(regexp = "\\+91[6-9][0-9]{9}") String guestPhone, @Size(max = 500) String notes,
+                                  @Min(1) @Max(999_999_999_999L) Long expectedAmountPaise) {
+        public CheckoutRequest(List<Choice> items, String guestName, String guestPhone, String notes) {
+            this(items, guestName, guestPhone, notes, null);
+        }
+    }
     public record Contact(String name, String phone) {}
     public record Item(UUID id, String name, int quantity, long unitPricePaise, int prepMinutes, String status) {}
     public record Order(UUID id, String pickupNumber, long amountPaise, Instant paidAt, List<Item> items, String notes,

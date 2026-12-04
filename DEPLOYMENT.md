@@ -187,3 +187,10 @@ Before rollout, rehearse a partial refund using the approved test merchant, chec
 Use two guest devices with valid dining sessions for the same table visit. Add a round on each device, serve both rounds, and compare the combined due across both guests, the branch cashier and the owner. Confirm cash or a verified merchant UPI/card transaction through the branch cashier. Replay the confirmation with its original key and check that the payable balance remains zero with one consolidated payment and one receipt total. Table service records payment after staff verification of the merchant transaction.
 
 Issue a paid PDF using an authorized cashier, manager or owner account. The PDF requires the current 48-hour share link. Issuing a replacement invalidates the previous link. Check guest access with an expired or previous-visit session, staff access from another branch, and PDF access after replacement. Use the approved test restaurant and payment records for rollout verification.
+
+
+## Verify guest QR checkout recovery
+
+On a phone, scan an active table QR and an active pickup QR. Add two dishes, use search, and reload. Temporarily disconnect and reconnect with the cart open. Check that eligible items and notes survive, and that menu retry, cart actions and categories are above the phone’s safe area. Repeat with an inactive table QR and a paused pickup branch, then re-enable pickup and use Retry.
+
+Change one cart price and mark another dish sold out before confirming a fresh order. Verify that the old displayed total cannot submit a new quote, current prices appear after refresh, and the available items remain. A previously issued pickup payment quote keeps its original amount for recovery. Check the shown amount before resuming payment or edit the cart to request a new quote.
