@@ -94,13 +94,15 @@ class CloseoutDao {
                 .addValue("actor", actor));
     }
 
-    void updateRefund(UUID tenant, UUID branch, UUID actor, UUID id, Status status, String reference) {
+    void updateRefund(UUID tenant, UUID branch, UUID actor, UUID id, Status status, String reference, Instant completedAt) {
         jdbc.update("""
                 UPDATE branch_refunds SET status=:status, reference=:reference, updated_by=:actor, updated_at=NOW(),
-                    completed_at=CASE WHEN :status='COMPLETED' THEN NOW() ELSE NULL END
+                    completed_at=:completed
                 WHERE tenant_id=:tenant AND branch_id=:branch AND id=:id
                 """, scope(tenant, branch).addValue("id", id).addValue("status", status.name())
-                .addValue("reference", reference).addValue("actor", actor));
+                .addValue("reference", reference).addValue("actor", actor)
+                .addValue("completed", completedAt == null ? null : completedAt.atOffset(ZoneOffset.UTC),
+                        java.sql.Types.TIMESTAMP_WITH_TIMEZONE));
     }
 
     List<Refund> refunds(UUID tenant, UUID branch, Instant from, Instant to, int page) {
@@ -108,6 +110,7 @@ class CloseoutDao {
                 SELECT * FROM branch_refunds
                 WHERE tenant_id=:tenant AND branch_id=:branch AND (
                     (updated_at>=:from AND updated_at<:to)
+                    OR (completed_at>=:from AND completed_at<:to)
                     OR (requested_at<:to AND status IN ('REQUESTED','PROCESSING')))
                 ORDER BY CASE WHEN status IN ('REQUESTED','PROCESSING') THEN 0 ELSE 1 END, updated_at DESC,id
                 LIMIT :limit OFFSET :offset
@@ -171,7 +174,7 @@ class CloseoutDao {
     private static final RowMapper<Refund> refundRow = (r, row) -> new Refund(r.getObject("id",UUID.class),
             Source.valueOf(r.getString("payment_source")),r.getObject("payment_id",UUID.class),r.getString("channel"),
             r.getLong("amount_paise"),Reason.valueOf(r.getString("reason")),Status.valueOf(r.getString("status")),
-            r.getString("reference"),time(r,"requested_at"),time(r,"updated_at"));
+            r.getString("reference"),time(r,"requested_at"),time(r,"updated_at"),time(r,"completed_at"));
 
     private static Payment payment(ResultSet r) throws SQLException {
         return new Payment(Source.valueOf(r.getString("source")),r.getObject("id",UUID.class),
@@ -180,7 +183,8 @@ class CloseoutDao {
     }
 
     private static Instant time(ResultSet r, String column) throws SQLException {
-        return r.getObject(column, OffsetDateTime.class).toInstant();
+        OffsetDateTime date = r.getObject(column, OffsetDateTime.class);
+        return date == null ? null : date.toInstant();
     }
 
     private static MapSqlParameterSource scope(UUID tenant, UUID branch) {

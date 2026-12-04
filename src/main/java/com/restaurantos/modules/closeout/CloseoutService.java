@@ -69,7 +69,8 @@ public class CloseoutService {
         if (existing == null) throw error(HttpStatus.NOT_FOUND, "Refund request not found in this branch.");
         Status next = request.status();
         String reference = request.reference() == null ? existing.reference() : request.reference();
-        if (existing.status() == next && Objects.equals(reference, existing.reference())) return existing;
+        if (existing.status() == next && Objects.equals(reference, existing.reference())
+                && (request.completedAt() == null || request.completedAt().equals(existing.completedAt()))) return existing;
         if (existing.status() == Status.COMPLETED || existing.status() == Status.FAILED
                 || next == Status.REQUESTED || existing.status() == next) {
             throw error(HttpStatus.CONFLICT, "This refund status cannot be changed.");
@@ -80,8 +81,14 @@ public class CloseoutService {
         if (existing.reference() != null && !existing.reference().equals(reference)) {
             throw error(HttpStatus.CONFLICT, "Use the same reference recorded when the refund was submitted.");
         }
+        Instant completedAt = null;
+        if (next == Status.COMPLETED) {
+            completedAt = completionTime(tenant, branch, existing, request.completedAt());
+        } else if (request.completedAt() != null) {
+            throw error(HttpStatus.BAD_REQUEST, "Completion time is only applicable to a completed refund.");
+        }
         try {
-            dao.updateRefund(tenant, branch, actor, id, next, reference);
+            dao.updateRefund(tenant, branch, actor, id, next, reference, completedAt);
         } catch (DuplicateKeyException duplicate) {
             throw error(HttpStatus.CONFLICT, "This refund reference is already recorded in this branch.");
         }
@@ -93,6 +100,16 @@ public class CloseoutService {
         UUID actor = authorize(tenant, branch, auth);
         validateWindow(request.from(), request.to());
         dao.recordObservation(tenant, branch, actor, request);
+    }
+
+    private Instant completionTime(UUID tenant, UUID branch, Refund refund, Instant reportedAt) {
+        Instant now = Instant.now();
+        if (reportedAt == null) return now;
+        var payment = dao.lockPayment(tenant, branch, refund.source(), refund.paymentId());
+        if (payment == null || reportedAt.isBefore(payment.confirmedAt()) || reportedAt.isAfter(now)) {
+            throw error(HttpStatus.BAD_REQUEST, "Completion time must be between payment confirmation and now.");
+        }
+        return reportedAt;
     }
 
     private UUID authorize(UUID tenant, UUID branch, Authentication auth) {

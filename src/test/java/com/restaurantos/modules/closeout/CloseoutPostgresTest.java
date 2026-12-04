@@ -64,9 +64,9 @@ class CloseoutPostgresTest {
         assertEquals(409, assertThrows(ResponseStatusException.class,
                 () -> tx.execute(s -> service.request(tenant,branch,excess,auth))).getStatusCode().value());
         assertEquals(1,service.report(tenant,branch,from,to,0,0,auth).totals().pendingRefunds());
-        var processing = new UpdateRefund(Status.PROCESSING,"refund-fixture");
+        var processing = new UpdateRefund(Status.PROCESSING,"refund-fixture",null);
         assertEquals(Status.PROCESSING, tx.execute(s -> service.update(tenant,branch,id,processing,auth)).status());
-        var completed = new UpdateRefund(Status.COMPLETED,null);
+        var completed = new UpdateRefund(Status.COMPLETED,null,now.truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
         assertEquals(Status.COMPLETED, tx.execute(s -> service.update(tenant,branch,id,completed,auth)).status());
         assertEquals(Status.COMPLETED, tx.execute(s -> service.update(tenant,branch,id,completed,auth)).status());
         var observation = new RecordObservation(from,to,12_000L,10_000L,2_000L,0L,"shift-fixture");

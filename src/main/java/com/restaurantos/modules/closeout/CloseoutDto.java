@@ -21,7 +21,7 @@ public final class CloseoutDto {
 
     public record RequestRefund(@NotNull UUID id, @NotNull Source source, @NotNull UUID paymentId,
                                 @Min(1) @Max(MAX_PAISE) long amountPaise, @NotNull Reason reason) {}
-    public record UpdateRefund(@NotNull Status status, @Pattern(regexp = REFERENCE) String reference) {}
+    public record UpdateRefund(@NotNull Status status, @Pattern(regexp = REFERENCE) String reference, Instant completedAt) {}
     public record RecordObservation(@NotNull Instant from, @NotNull Instant to,
                                     @NotNull @Min(0) @Max(MAX_PAISE) Long electronicPaise,
                                     @NotNull @Min(0) @Max(MAX_PAISE) Long cashPaise,
@@ -32,7 +32,7 @@ public final class CloseoutDto {
     public record Payment(Source source, UUID id, String orderReference, String paymentReference,
                           String channel, long amountPaise, Instant confirmedAt) {}
     public record Refund(UUID id, Source source, UUID paymentId, String channel, long amountPaise, Reason reason,
-                         Status status, String reference, Instant requestedAt, Instant updatedAt) {}
+                         Status status, String reference, Instant requestedAt, Instant updatedAt, Instant completedAt) {}
     public record Totals(long grossPaise, long discountsPaise, long electronicPaise, long cashPaise,
                          long electronicRefundsPaise, long cashRefundsPaise,
                          long pendingRefunds, long unmatchedCaptures) {}
