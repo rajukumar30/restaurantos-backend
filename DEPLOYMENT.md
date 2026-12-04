@@ -180,3 +180,10 @@ Open **Refunds and shift closeout** in Guest bills & payments or Self-service se
 Record a refund request against a confirmed payment. The approved operator issues the refund through the original merchant channel or till. Record its reference in Orvilo and confirm completion after checking that source. Enter the merchant or till completion time for a refund that was completed earlier. A failed request releases the reserved amount for a new request. Open refund requests and unmatched pickup captures are listed for review. A fresh comparison uses the currently recorded Orvilo totals, so late activity can change the result of a previously saved comparison.
 
 Before rollout, rehearse a partial refund using the approved test merchant, check the refund reference against the provider report, and save a shift comparison with both matching totals and an intentional discrepancy. Confirm cashier branch access and hand unresolved entries to the approved finance owner.
+
+
+## Verify shared table bills and receipts
+
+Use two guest devices with valid dining sessions for the same table visit. Add a round on each device, serve both rounds, and compare the combined due across both guests, the branch cashier and the owner. Confirm cash or a verified merchant UPI/card transaction through the branch cashier. Replay the confirmation with its original key and check that the payable balance remains zero with one consolidated payment and one receipt total. Table service records payment after staff verification of the merchant transaction.
+
+Issue a paid PDF using an authorized cashier, manager or owner account. The PDF requires the current 48-hour share link. Issuing a replacement invalidates the previous link. Check guest access with an expired or previous-visit session, staff access from another branch, and PDF access after replacement. Use the approved test restaurant and payment records for rollout verification.

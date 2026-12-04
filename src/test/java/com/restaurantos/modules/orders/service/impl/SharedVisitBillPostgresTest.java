@@ -1,0 +1,202 @@
+package com.restaurantos.modules.orders.service.impl;
+
+import com.restaurantos.modules.dining.repository.DiningDao;
+import com.restaurantos.modules.dining.service.DiningSessionService;
+import com.restaurantos.modules.orders.BillReceiptController;
+import com.restaurantos.modules.orders.CheckoutController;
+import com.restaurantos.modules.orders.dto.CheckoutDto.*;
+import com.restaurantos.modules.orders.repository.BillReceiptDao;
+import com.restaurantos.modules.orders.repository.CheckoutDao;
+import com.restaurantos.modules.orders.service.VisitBillingAccess;
+import com.restaurantos.modules.platform.TenantFeatureAccess;
+import com.restaurantos.modules.realtime.service.RealtimeEventPublisher;
+import com.restaurantos.modules.staff.TenantAccessService;
+import com.restaurantos.modules.staff.repository.StaffBillingDao;
+import com.restaurantos.modules.staff.repository.TenantAccessDao;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.UUID;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+
+@EnabledIfEnvironmentVariable(named = "ORVILO_TEST_DATABASE", matches = "jdbc:postgresql://(localhost|127[.]0[.]1):[0-9]+/isolated")
+class SharedVisitBillPostgresTest {
+    private static final BigDecimal ROUND_ONE = new BigDecimal("70.00");
+    private static final BigDecimal ROUND_TWO = new BigDecimal("125.00");
+    private static final BigDecimal TOTAL = new BigDecimal("195.00");
+    private final DriverManagerDataSource source = new DriverManagerDataSource(System.getenv("ORVILO_TEST_DATABASE"),"orvilo","test");
+    private final JdbcTemplate jdbc = new JdbcTemplate(source);
+    private final TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+    private final UUID tenant=UUID.randomUUID(), branch=UUID.randomUUID(), otherBranch=UUID.randomUUID();
+    private final UUID table=UUID.randomUUID(), otherTable=UUID.randomUUID(), visit=UUID.randomUUID(), menu=UUID.randomUUID();
+    private final String qr=table.toString(), otherQr=otherTable.toString();
+
+    @BeforeAll
+    static void migrate() {
+        Flyway.configure().dataSource(System.getenv("ORVILO_TEST_DATABASE"),"orvilo","test").load().migrate();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CASH", "UPI", "CARD"})
+    void twoParticipantsAndStaffShareOneBalanceAndReceipt(String method) throws Exception {
+        seed();
+        var features=mock(TenantFeatureAccess.class);
+        var access=new TenantAccessService(new TenantAccessDao(jdbc));
+        var layers=new VisitBillingAccess(access,new StaffBillingDao(jdbc),features);
+        var checkout=new CheckoutServiceImpl(new CheckoutDao(jdbc),layers,access,features,mock(RealtimeEventPublisher.class));
+        var dining=new DiningSessionService(new DiningDao(jdbc),access,features,new BCryptPasswordEncoder());
+        var guest=new CheckoutController(checkout,dining);
+        var receiptService=new BillReceiptServiceImpl(new BillReceiptDao(jdbc),new BillReceiptRenderer(),layers,"https://example.invalid");
+        var receipts=new BillReceiptController(receiptService);
+        var cashier=staff("CASHIER",branch);
+        var owner=staff("OWNER",null);
+        var kitchen=staff("KITCHEN",branch);
+
+        String first=session(visit,true,false),second=session(visit,true,false),unknown=session(visit,false,false);
+        String expired=session(visit,true,true);
+        UUID previousVisit=UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO table_visits(id,tenant_id,branch_id,table_id,bill_number,status,closed_at)
+                VALUES(?,?,?,?,?,'CLOSED',NOW())
+                """,previousVisit,tenant,branch,table,previousVisit.toString());
+        String previous=session(previousVisit,true,false);
+        UUID firstOrder=round("Round 1",ROUND_ONE,"Dosa",first);
+        assertEquals(ROUND_ONE,tx.execute(s->guest.current(qr,first)).getBody().data().bill().due());
+        UUID secondOrder=round("Round 2",ROUND_TWO,"Rice",second);
+        var firstView=tx.execute(s->guest.guest(qr,firstOrder,first));
+        var secondView=tx.execute(s->guest.guest(qr,secondOrder,second));
+        assertEquals("no-store", firstView.getHeaders().getCacheControl());
+        assertEquals(TOTAL,firstView.getBody().data().bill().due());
+        assertEquals(firstView.getBody().data(),secondView.getBody().data());
+        assertEquals(2,firstView.getBody().data().items().size());
+
+        for (String denied : new String[]{null,unknown,expired,previous}) {
+            assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                    () -> tx.execute(s->guest.current(qr,denied))).getStatusCode());
+        }
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> tx.execute(s->guest.current(otherQr,second))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> tx.execute(s->guest.guest(qr,UUID.randomUUID(),second))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> checkout.detail(tenant,otherBranch,visit,cashier)).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> checkout.detail(tenant,otherBranch,visit,owner)).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> receipts.issue(tenant,visit,branch,kitchen)).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> tx.execute(s->receipts.issue(tenant,visit,branch,owner))).getStatusCode());
+
+        assertEquals(TOTAL,tx.execute(s->guest.currentCheckout(qr,0L,second)).data().bill().due());
+        String reference="CASH".equals(method)?null:"transaction-"+UUID.randomUUID();
+        var confirm=new Confirm(branch,UUID.randomUUID(),TOTAL,method,reference);
+        var settled=tx.execute(s->checkout.confirm(tenant,visit,confirm,cashier));
+        assertEquals("PAID",settled.bill().status());
+        assertEquals(TOTAL,settled.bill().paid());
+        assertEquals(0,settled.bill().due().signum());
+        assertEquals(settled,tx.execute(s->checkout.confirm(tenant,visit,confirm,owner)));
+        assertEquals(settled,tx.execute(s->guest.current(qr,first)).getBody().data());
+        assertEquals(settled,guest.detail(tenant,visit,branch,owner).getBody().data());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM table_bill_payments WHERE visit_id=?",Integer.class,visit));
+        assertEquals(2,jdbc.queryForObject("""
+                SELECT COUNT(*) FROM restaurant_order_payments WHERE order_id IN (?,?)
+                """,Integer.class,firstOrder,secondOrder));
+
+        String original=receiptToken(tx.execute(s->receipts.issue(tenant,visit,branch,cashier)).getBody().data().url());
+        var link=tx.execute(s->receipts.issue(tenant,visit,branch,owner));
+        assertEquals("no-store",link.getHeaders().getCacheControl());
+        String replaced=receiptToken(link.getBody().data().url());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> receipts.download(original)).getStatusCode());
+        var pdf=receipts.download(replaced);
+        assertEquals("no-store",pdf.getHeaders().getCacheControl());
+        try(var document=Loader.loadPDF(pdf.getBody())) {
+            String printed=new PDFTextStripper().getText(document);
+            assertTrue(printed.contains("Dosa") && printed.contains("Rice"));
+            assertTrue(printed.contains("TOTAL PAID: INR 195.00"));
+        }
+        tx.executeWithoutResult(status -> {
+            jdbc.update("UPDATE restaurant_order_payments SET amount=amount+1 WHERE order_id=?",firstOrder);
+            assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                    () -> receipts.download(replaced)).getStatusCode());
+            status.setRollbackOnly();
+        });
+        jdbc.update("UPDATE bill_receipt_links SET expires_at=NOW()-INTERVAL '1 second' WHERE visit_id=?",visit);
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> receipts.download(replaced)).getStatusCode());
+    }
+
+    private void seed() {
+        UUID category=UUID.randomUUID();
+        jdbc.update("INSERT INTO tenants(id,name,slug,subdomain) VALUES(?,'Fixture',?,?)",tenant,tenant.toString(),tenant.toString());
+        jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Main','A'),(?,?,'Other','B')",
+                branch,tenant,otherBranch,tenant);
+        jdbc.update("""
+                INSERT INTO restaurant_tables(id,tenant_id,branch_id,table_number,display_name,qr_token)
+                VALUES(?,?,?,'1','Table one',?),(?,?,?,'2','Other table',?)
+                """,table,tenant,branch,qr,otherTable,tenant,otherBranch,otherQr);
+        jdbc.update("INSERT INTO table_visits(id,tenant_id,branch_id,table_id,bill_number) VALUES(?,?,?,?,?)",
+                visit,tenant,branch,table,visit.toString());
+        jdbc.update("INSERT INTO menu_categories(id,tenant_id,name) VALUES(?,?,'Menu')",category,tenant);
+        jdbc.update("INSERT INTO menu_items(id,tenant_id,category_id,name,base_price) VALUES(?,?,?,'Fixture dish',70)",menu,tenant,category);
+    }
+
+    private String session(UUID visitId, boolean verified, boolean expired) throws Exception {
+        String token=UUID.randomUUID().toString().replace("-","").repeat(2);
+        jdbc.update("""
+                INSERT INTO dining_sessions(id,visit_id,token_hash,verified,expires_at) VALUES(gen_random_uuid(),?,?,?,?)
+                """,visitId,hash(token),verified,java.sql.Timestamp.from(Instant.now().plusSeconds(expired?-60:3600)));
+        return token;
+    }
+
+    private UUID round(String number, BigDecimal amount, String item, String token) throws Exception {
+        UUID order=UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO restaurant_orders(id,tenant_id,branch_id,table_id,table_visit_id,order_number,status,total_amount,dining_session_id)
+                VALUES(?,?,?,?,?,?,'SERVED',?,(SELECT id FROM dining_sessions WHERE token_hash=?))
+                """,order,tenant,branch,table,visit,number,amount,hash(token));
+        jdbc.update("""
+                INSERT INTO restaurant_order_items(tenant_id,order_id,menu_item_id,item_name,quantity,unit_price,line_total)
+                VALUES(?,?,?,?,1,?,?)
+                """,tenant,order,menu,item,amount,amount);
+        return order;
+    }
+
+    private UsernamePasswordAuthenticationToken staff(String role,UUID scope) {
+        UUID id=UUID.randomUUID(),membership=UUID.randomUUID(),roleId=UUID.randomUUID();
+        jdbc.update("INSERT INTO app_users(id,name,email,password_hash) VALUES(?,?,?,'fixture')",id,role,id+"@example.invalid");
+        jdbc.update("INSERT INTO tenant_users(id,tenant_id,user_id) VALUES(?,?,?)",membership,tenant,id);
+        if(scope!=null)jdbc.update("INSERT INTO branch_users(tenant_id,branch_id,tenant_user_id) VALUES(?,?,?)",tenant,scope,membership);
+        jdbc.update("INSERT INTO roles(id,tenant_id,role_key,display_name) VALUES(?,?,?,?)",roleId,tenant,role,role);
+        jdbc.update("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE permission_key='payments:read'",roleId);
+        jdbc.update("INSERT INTO user_roles(tenant_id,tenant_user_id,role_id,branch_id) VALUES(?,?,?,?)",tenant,membership,roleId,scope);
+        return new UsernamePasswordAuthenticationToken(id,null);
+    }
+
+    private static String receiptToken(String url) {
+        return url.substring(url.lastIndexOf('/')+1,url.length()-4);
+    }
+
+    private static String hash(String token) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8)));
+    }
+}

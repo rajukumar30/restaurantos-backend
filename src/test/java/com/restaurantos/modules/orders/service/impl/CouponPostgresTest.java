@@ -1,4 +1,5 @@
 package com.restaurantos.modules.orders.service.impl;
+import com.restaurantos.modules.orders.service.VisitBillingAccess;
 
 import com.restaurantos.modules.growth.repository.GrowthDao;
 import com.restaurantos.modules.growth.repository.GuestOffersDao;
@@ -46,7 +47,8 @@ class CouponPostgresTest {
   var billing=mock(StaffBillingDao.class);
   when(access.requirePermission(auth,tenant,branch,"payments:read")).thenReturn(actor);
   when(billing.cashier(tenant,branch,actor)).thenReturn(true);
-  checkout=new CheckoutServiceImpl(new CheckoutDao(jdbc),billing,access,mock(TenantFeatureAccess.class),mock(RealtimeEventPublisher.class));
+  var features=mock(TenantFeatureAccess.class);
+  checkout=new CheckoutServiceImpl(new CheckoutDao(jdbc),new VisitBillingAccess(access,billing,features),access,features,mock(RealtimeEventPublisher.class));
   jdbc.update("INSERT INTO tenants(id,name,slug,subdomain) VALUES(?,'Fixture',?,?)",tenant,tenant.toString(),tenant.toString());
   jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Test','A')",branch,tenant);
   jdbc.update("INSERT INTO app_users(id,name,email,password_hash) VALUES(?,'Fixture',?,'disabled')",actor,actor+"@example.invalid");
@@ -107,8 +109,9 @@ class CouponPostgresTest {
   for(int retry=0;retry<2;retry++)
    assertEquals("PAID",tx.execute(status->checkout.confirm(tenant,visit,payment,auth)).bill().status());
   var receipt=new com.restaurantos.modules.orders.repository.BillReceiptDao(jdbc);
-  assertTrue(receipt.hasConfirmedPayment(tenant,visit));
-  byte[] pdf=new BillReceiptRenderer().render("fixture","table",receipt.items(visit),receipt.total(visit));
+  assertTrue(receipt.hasConfirmedPayment(tenant,branch,visit));
+  var receiptData=new com.restaurantos.modules.orders.repository.BillReceiptDao.ReceiptData(visit,"fixture","table",tenant,branch);
+  byte[] pdf=new BillReceiptRenderer().render("fixture","table",receipt.items(receiptData),receipt.total(receiptData));
   try(var document=org.apache.pdfbox.Loader.loadPDF(pdf)){
    String printed=new org.apache.pdfbox.text.PDFTextStripper().getText(document);
    assertTrue(printed.contains("Coupon BILL - INR 10.00"));

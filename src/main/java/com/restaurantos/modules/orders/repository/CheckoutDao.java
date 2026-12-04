@@ -36,15 +36,6 @@ public class CheckoutDao{
   var total=r.getBigDecimal("total");var paid=r.getBigDecimal("paid");var requested=r.getTimestamp("checkout_requested_at");
   return new Bill(r.getObject("id",UUID.class),r.getObject("table_id",UUID.class),r.getString("display_name"),r.getString("bill_number"),r.getString("status"),r.getTimestamp("opened_at").toInstant(),total,paid,total.subtract(paid).max(BigDecimal.ZERO),r.getInt("order_count"),r.getInt("unfinished"),r.getString("upi_id"),r.getString("merchant_name"),requested==null?null:requested.toInstant(),r.getInt("disputes"),r.getLong("coupon_revision"),r.getString("selected_coupon"));
  }
- public Optional<Scope> guest(String qr,UUID order){
-  // The random order UUID is the existing private tracking capability. QR or phone alone cannot reveal a bill.
-  return jdbc.query("""
-   SELECT v.tenant_id,v.branch_id,v.table_id,v.id FROM restaurant_orders o JOIN table_visits v ON v.id=o.table_visit_id AND v.tenant_id=o.tenant_id AND v.branch_id=o.branch_id AND v.table_id=o.table_id
-   JOIN restaurant_tables t ON t.id=v.table_id AND t.tenant_id=v.tenant_id AND t.branch_id=v.branch_id
-   JOIN tenants n ON n.id=v.tenant_id JOIN branches b ON b.id=v.branch_id AND b.tenant_id=v.tenant_id
-   WHERE t.qr_token=? AND o.id=? AND t.is_active AND n.status='ACTIVE' AND b.status='ACTIVE'
-   """,(r,i)->new Scope(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getObject(4,UUID.class)),qr,order).stream().findFirst();
- }
  public Optional<Scope> scope(UUID tenant,UUID branch,UUID visit){
   return jdbc.query("SELECT tenant_id,branch_id,table_id,id FROM table_visits WHERE tenant_id=? AND branch_id=? AND id=?",(r,i)->new Scope(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getObject(4,UUID.class)),tenant,branch,visit).stream().findFirst();
  }

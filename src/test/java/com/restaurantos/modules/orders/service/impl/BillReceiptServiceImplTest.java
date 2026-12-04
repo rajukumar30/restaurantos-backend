@@ -2,7 +2,10 @@ package com.restaurantos.modules.orders.service.impl;
 
 import com.restaurantos.modules.orders.repository.BillReceiptDao;
 import com.restaurantos.modules.orders.repository.BillReceiptDao.ReceiptData;
+import com.restaurantos.modules.orders.service.VisitBillingAccess;
+import com.restaurantos.modules.platform.TenantFeatureAccess;
 import com.restaurantos.modules.staff.TenantAccessService;
+import com.restaurantos.modules.staff.repository.StaffBillingDao;
 import com.restaurantos.modules.staff.repository.TenantAccessDao;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -17,7 +20,7 @@ import static org.mockito.Mockito.*;
 class BillReceiptServiceImplTest {
     private final BillReceiptDao dao = mock(BillReceiptDao.class);
     private final BillReceiptRenderer renderer = mock(BillReceiptRenderer.class);
-    private final TenantAccessService access = mock(TenantAccessService.class);
+    private final VisitBillingAccess access = mock(VisitBillingAccess.class);
     private final BillReceiptServiceImpl service =
         new BillReceiptServiceImpl(dao,renderer,access,"https://example.com/");
     private final UUID tenant = UUID.randomUUID(), visit = UUID.randomUUID(), branch = UUID.randomUUID();
@@ -26,7 +29,8 @@ class BillReceiptServiceImplTest {
     @Test void deniesReceiptExportWithoutPaymentPermissionInRequestedBranch() {
         TenantAccessDao permissions = mock(TenantAccessDao.class);
         BillReceiptServiceImpl scopedService = new BillReceiptServiceImpl(dao, renderer,
-            new TenantAccessService(permissions), "https://example.com");
+            new VisitBillingAccess(new TenantAccessService(permissions), mock(StaffBillingDao.class),
+                mock(TenantFeatureAccess.class)), "https://example.com");
         UUID allowedBranch = UUID.randomUUID();
         UUID user = (UUID) auth.getPrincipal();
         when(permissions.hasPermission(user, tenant, allowedBranch, "payments:read")).thenReturn(true);
@@ -47,10 +51,10 @@ class BillReceiptServiceImplTest {
     }
     @Test void issuesHashedOpaqueLinkOnlyAfterConfirmation() {
         when(dao.lockVisitStatus(tenant,visit,branch)).thenReturn("PAID");
-        when(dao.hasConfirmedPayment(tenant,visit)).thenReturn(true);
+        when(dao.hasConfirmedPayment(tenant,branch,visit)).thenReturn(true);
         var link = service.issue(tenant,visit,branch,auth);
         assertTrue(link.url().matches("https://example.com/api/v1/public/receipts/[a-f0-9]{64}\\.pdf"));
-        verify(access).requirePermission(auth,tenant,branch,"payments:read");
+        verify(access).requireStaff(tenant,branch,auth);
         verify(dao).deleteExistingLinks(tenant,visit);
         verify(dao).insertLink(argThat(hash -> hash.matches("[a-f0-9]{64}") &&
             !link.url().contains(hash)),eq(tenant),eq(visit));
@@ -61,9 +65,10 @@ class BillReceiptServiceImplTest {
         verifyNoInteractions(dao,renderer);
     }
     @Test void rendersOnlyAuthorizedPaidReceipts() throws Exception {
-        when(dao.findValidReceipt(anyString())).thenReturn(new ReceiptData(visit,"B-1","Table 1"));
-        when(dao.items(visit)).thenReturn(List.of("Dosa x1 INR 100"));
-        when(dao.total(visit)).thenReturn(new BigDecimal("100"));
+        var receipt = new ReceiptData(visit,"B-1","Table 1",tenant,branch);
+        when(dao.findValidReceipt(anyString())).thenReturn(receipt);
+        when(dao.items(receipt)).thenReturn(List.of("Dosa x1 INR 100"));
+        when(dao.total(receipt)).thenReturn(new BigDecimal("100"));
         when(renderer.render(anyString(),anyString(),anyList(),any())).thenReturn(new byte[]{1,2,3});
         var download = service.download("a".repeat(64));
         assertEquals("B-1",download.billNumber());

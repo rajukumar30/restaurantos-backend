@@ -1,4 +1,5 @@
 package com.restaurantos.modules.staff;
+import com.restaurantos.modules.orders.service.VisitBillingAccess;
 
 import com.restaurantos.modules.analytics.OwnerAnalyticsController;
 import com.restaurantos.modules.analytics.repository.OwnerAnalyticsDao;
@@ -65,7 +66,7 @@ class WorkspaceRoleBoundaryTest {
         var filter = new JwtAuthenticationFilter(jwt, mock(PlatformAdminAccessDao.class), auth, features, mock(com.restaurantos.modules.auth.PlatformAdminMfa.class));
         mvc = MockMvcBuilders.standaloneSetup(
                 new OrderController(new OrderQueryServiceImpl(mock(OrderQueryDao.class), access, features, null), null),
-                new CheckoutController(new CheckoutServiceImpl(mock(CheckoutDao.class), billing, access, features, null), null),
+                new CheckoutController(new CheckoutServiceImpl(mock(CheckoutDao.class), new VisitBillingAccess(access, billing, features), access, features, null), null),
                 new OwnerAnalyticsController(new OwnerAnalyticsServiceImpl(reports, access, owners, features)))
             .addFilters((request, response, chain) -> {
                 try {
