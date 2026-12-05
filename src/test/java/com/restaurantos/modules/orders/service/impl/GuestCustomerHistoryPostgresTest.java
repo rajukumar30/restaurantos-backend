@@ -52,18 +52,18 @@ class GuestCustomerHistoryPostgresTest {
     void rejectsExpiredReplayedAndOverLimitCodesAndStoresOnlyTokenVerifier() throws Exception {
         String qr = table();
         String anotherTenant = table();
-        UUID challenge = service.request(qr, new PhoneRequest("+919876543210")).challengeId();
+        UUID challenge = service.request(qr, new PhoneRequest("+919876543211")).challengeId();
         for (int i = 0; i < 5; i++) {
             assertEquals(401, rejected(() -> service.verify(qr, new VerifyRequest(challenge, "000000"))));
         }
         assertEquals(5, jdbc.queryForObject("SELECT attempts FROM guest_otp_challenges WHERE id=?", Integer.class, challenge));
         assertEquals(401, rejected(() -> service.verify(qr, new VerifyRequest(challenge, "123456"))));
 
-        UUID expired = service.request(qr, new PhoneRequest("+919876543210")).challengeId();
+        UUID expired = service.request(qr, new PhoneRequest("+919876543211")).challengeId();
         jdbc.update("UPDATE guest_otp_challenges SET expires_at=NOW()-INTERVAL '1 second' WHERE id=?", expired);
         assertEquals(401, rejected(() -> service.verify(qr, new VerifyRequest(expired, "123456"))));
 
-        UUID fresh = service.request(qr, new PhoneRequest("+919876543210")).challengeId();
+        UUID fresh = service.request(qr, new PhoneRequest("+919876543211")).challengeId();
         assertEquals(401, rejected(() -> service.verify(anotherTenant, new VerifyRequest(fresh, "123456"))));
         var session = service.verify(qr, new VerifyRequest(fresh, "123456"));
         assertEquals(401, rejected(() -> service.verify(qr, new VerifyRequest(fresh, "123456"))));
@@ -87,7 +87,7 @@ class GuestCustomerHistoryPostgresTest {
         try (var pool = Executors.newFixedThreadPool(5)) {
             var calls = IntStream.range(0, 5).mapToObj(i -> (Callable<Integer>) () -> {
                 try {
-                    service.request(qr, new PhoneRequest("+919876543210"));
+                    service.request(qr, new PhoneRequest("+919876543212"));
                     return 200;
                 } catch (ResponseStatusException e) {
                     return e.getStatusCode().value();
@@ -105,7 +105,7 @@ class GuestCustomerHistoryPostgresTest {
     void providerApprovedSessionsRecoverTheSameOrderOnTwoDevicesAndRevokeIndependently() {
         String qr = table();
         String anotherTenant = table();
-        String phone = "+919876543210", code = "654321", sid = "VE" + "1".repeat(32);
+        String phone = "+919876543213", code = "654321", sid = "VE" + "1".repeat(32);
         UUID table = jdbc.queryForObject("SELECT id FROM restaurant_tables WHERE qr_token=?", UUID.class, qr);
         UUID order = UUID.randomUUID();
         jdbc.update("""
@@ -140,7 +140,7 @@ class GuestCustomerHistoryPostgresTest {
                 """,tenant,tenant.toString(),tenant.toString());
         jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Test','PH')",branch,tenant);
         String route = "pickup:" + branch;
-        String phone = "+919876543210", code = "654321", sid = "VE" + "2".repeat(32);
+        String phone = "+919876543214", code = "654321", sid = "VE" + "2".repeat(32);
         when(sms.configured()).thenReturn(true);
         when(sms.start(phone)).thenReturn(sid);
         when(sms.approved(sid,phone,code)).thenReturn(true);
