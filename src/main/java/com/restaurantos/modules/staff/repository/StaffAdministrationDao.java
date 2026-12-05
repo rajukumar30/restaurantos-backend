@@ -13,7 +13,8 @@ public class StaffAdministrationDao {
         return jdbc.query("""
             SELECT DISTINCT u.id,u.name,u.email,u.phone,u.status,
                    string_agg(DISTINCT r.display_name, ', ' ORDER BY r.display_name) AS role_names,
-                   string_agg(DISTINCT b.name, ', ' ORDER BY b.name) AS branch_names
+                   string_agg(DISTINCT b.name, ', ' ORDER BY b.name) AS branch_names,
+                   COALESCE(bool_or(bu.can_record_manual_payment) FILTER (WHERE bu.branch_id=?),FALSE) AS manual_payment
             FROM tenant_users tu
             JOIN app_users u ON u.id=tu.user_id
             LEFT JOIN user_roles ur ON ur.tenant_id=tu.tenant_id AND ur.tenant_user_id=tu.id
@@ -31,8 +32,8 @@ public class StaffAdministrationDao {
             ORDER BY u.name
             """, (rs,i) -> new StaffMember(rs.getObject("id",UUID.class), rs.getString("name"),
                 rs.getString("email"), rs.getString("phone"), rs.getString("status"),
-                rs.getString("role_names"), rs.getString("branch_names")),
-            tenantId, branchId, branchId, tenantWide, branchId);
+                rs.getString("role_names"), rs.getString("branch_names"), rs.getBoolean("manual_payment")),
+            branchId, tenantId, branchId, branchId, tenantWide, branchId);
     }
     public boolean emailExists(String email) {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM app_users WHERE lower(email)=lower(?)",
@@ -102,5 +103,29 @@ public class StaffAdministrationDao {
         // Inactive membership blocks tenant permissions even for already-issued JWTs.
         jdbc.update("UPDATE tenant_users SET status=?,updated_at=NOW() WHERE tenant_id=? AND id=? AND user_id=?",status,tenant,membership,user);
         jdbc.update("UPDATE user_roles SET role_id=? WHERE tenant_id=? AND tenant_user_id=? AND branch_id=?",role,tenant,membership,branch);
+    }
+
+    public boolean ownsTableServiceRestaurant(UUID tenant, UUID actor) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (
+                SELECT 1 FROM tenant_users tu JOIN tenants t ON t.id=tu.tenant_id AND t.service_type='TABLE_SERVICE'
+                JOIN user_roles ur ON ur.tenant_id=tu.tenant_id AND ur.tenant_user_id=tu.id AND ur.branch_id IS NULL
+                JOIN roles r ON r.id=ur.role_id AND r.tenant_id=ur.tenant_id
+                WHERE tu.tenant_id=? AND tu.user_id=? AND tu.status='ACTIVE'
+                  AND r.role_key IN ('OWNER','RESTAURANT_OWNER')
+            )
+            """, Boolean.class, tenant, actor));
+    }
+
+    public void setManualPaymentAccess(UUID tenant, UUID branch, UUID membership, UUID actor, boolean enabled) {
+        jdbc.update("""
+            WITH changed AS (
+                UPDATE branch_users SET can_record_manual_payment=?
+                WHERE tenant_id=? AND branch_id=? AND tenant_user_id=? AND can_record_manual_payment<>?
+                RETURNING tenant_id,branch_id,tenant_user_id,can_record_manual_payment
+            )
+            INSERT INTO branch_manual_payment_access_audit(tenant_id,branch_id,tenant_user_id,enabled,changed_by)
+            SELECT tenant_id,branch_id,tenant_user_id,can_record_manual_payment,? FROM changed
+            """, enabled, tenant, branch, membership, enabled, actor);
     }
 }

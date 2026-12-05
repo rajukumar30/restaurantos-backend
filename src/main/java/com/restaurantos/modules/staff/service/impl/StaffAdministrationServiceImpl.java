@@ -91,6 +91,12 @@ public class StaffAdministrationServiceImpl implements StaffAdministrationServic
         if(!ROLES.contains(role)||!Set.of("ACTIVE","INACTIVE").contains(status))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Select a valid staff role and account status.");
         subscriptions.lockTenant(tenantId);
+        boolean eligible = "ACTIVE".equals(status) && Set.of("WAITER","STAFF").contains(role);
+        Boolean requested = req.canRecordManualPayment();
+        if (Boolean.TRUE.equals(requested) && (!eligible || !dao.ownsTableServiceRestaurant(tenantId,actor))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Only the owner can grant payment recording to active waiters or general staff at a table-service restaurant.");
+        }
         UUID membership=dao.lockEditableMembership(tenantId,req.branchId(),userId).orElseThrow(()->
             new ResponseStatusException(HttpStatus.FORBIDDEN,"This account is protected, shared across workspaces, or not assigned to this branch."));
         if ("ACTIVE".equals(status) && !dao.isActiveMember(tenantId,membership)) {
@@ -98,6 +104,9 @@ public class StaffAdministrationServiceImpl implements StaffAdministrationServic
         }
         UUID roleId=ensureRole(tenantId,role);
         dao.updateStaff(tenantId,req.branchId(),membership,userId,req.name().trim(),req.phone(),status,roleId);
+        if (!eligible || requested != null) {
+            dao.setManualPaymentAccess(tenantId,req.branchId(),membership,actor,eligible && Boolean.TRUE.equals(requested));
+        }
         return dao.list(tenantId,req.branchId(),false).stream().filter(p->p.userId().equals(userId)).findFirst()
             .orElseThrow(()->new ResponseStatusException(HttpStatus.CONFLICT,"Staff account could not be refreshed."));
     }

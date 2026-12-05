@@ -28,11 +28,11 @@ public class CheckoutServiceImpl implements CheckoutService{
  @Transactional(readOnly=true)
  public Detail guestVisit(Scope s){features.require(s.tenant(),"GUEST_ORDERING");return dao.detail(s);}
  @Transactional(readOnly=true)
- public Page page(UUID tenant,UUID branch,String filter,String search,int page,int size,Authentication auth){billingAccess.requireStaff(tenant,branch,auth);if(!Set.of("all","pending","paid").contains(filter)||search.length()>100||page<1||page>100000||size<1||size>50)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid bill filters");return dao.page(tenant,branch,filter,search.trim(),page,size);}
+ public Page page(UUID tenant,UUID branch,String filter,String search,int page,int size,Authentication auth){billingAccess.requireCheckoutOperator(tenant,branch,auth);if(!Set.of("all","pending","paid").contains(filter)||search.length()>100||page<1||page>100000||size<1||size>50)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid bill filters");return dao.page(tenant,branch,filter,search.trim(),page,size);}
  @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
- public Detail detail(UUID tenant,UUID branch,UUID visit,Authentication auth){billingAccess.requireStaff(tenant,branch,auth);return dao.detail(scope(tenant,branch,visit));}
+ public Detail detail(UUID tenant,UUID branch,UUID visit,Authentication auth){billingAccess.requireCheckoutOperator(tenant,branch,auth);return dao.detail(scope(tenant,branch,visit));}
  @Transactional
- public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){UUID actor=billingAccess.requireStaff(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)return beginRequested(s,actor,null);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
+ public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){UUID actor=start?billingAccess.requireCheckoutOperator(tenant,branch,auth):billingAccess.requireStaff(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)return beginRequested(s,actor,null);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
  private Detail beginRequested(Scope s,UUID actor,UUID session){
   var b=dao.bill(s);if(!"OPEN".equals(b.status())){begin(s);return dao.detail(s);}
   if(b.couponRevision()>0){
@@ -99,7 +99,7 @@ public class CheckoutServiceImpl implements CheckoutService{
  }
  @Transactional
  public Detail confirm(UUID tenant,UUID visit,Confirm r,Authentication auth){
-  UUID actor=billingAccess.requireStaff(tenant,r.branchId(),auth);var s=scope(tenant,r.branchId(),visit);dao.lock(s);
+  UUID actor=billingAccess.requireCheckoutOperator(tenant,r.branchId(),auth);var s=scope(tenant,r.branchId(),visit);dao.lock(s);
   String method=r.method().trim().toUpperCase(Locale.ROOT),ref=r.reference()==null||r.reference().isBlank()?null:r.reference().trim().toUpperCase(Locale.ROOT);
   if(!Set.of("CASH","UPI","CARD").contains(method)||("UPI".equals(method)||"CARD".equals(method))&&ref==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Enter a verified transaction reference for UPI or card.");
   var old=dao.replay(s,r.paymentKey());if(old.isPresent()){var p=old.get();if(!visit.equals(p.get("visit_id"))||!Objects.equals(p.get("provider"),"MANUAL_"+method)||!Objects.equals(p.get("provider_order_id"),ref)||((BigDecimal)p.get("amount")).compareTo(r.amount())!=0)throw conflict("Payment key already used");return dao.detail(s);}
@@ -107,7 +107,7 @@ public class CheckoutServiceImpl implements CheckoutService{
   if(!"PAYMENT_PENDING".equals(b.status())||b.unfinished()!=0||b.due().signum()<=0||frozen==null||frozen.compareTo(b.due())!=0||b.due().compareTo(r.amount())!=0)throw conflict("The bill amount or status changed. Refresh before collecting payment.");
   if(dao.referenceUsed(s,method,ref))throw conflict("This transaction reference has already been recorded.");
   var allocations=dao.allocations(s);if(allocations.stream().anyMatch(a->a.due().signum()<0)||allocations.stream().map(Allocation::due).reduce(BigDecimal.ZERO,BigDecimal::add).compareTo(b.due())!=0)throw conflict("Payment balances changed. Refresh before collecting.");
-  try{dao.record(s,r.paymentKey(),method,ref,r.amount());}
+  try{dao.record(s,r.paymentKey(),method,ref,r.amount(),actor);}
   catch(org.springframework.dao.DuplicateKeyException duplicate){throw conflict("This payment key or transaction reference has already been recorded. Refresh the bill.");}
   boolean first=true;
   for(var a:allocations)if(a.due().signum()>0){dao.allocate(s,a,method,first?ref:null,actor);first=false;}

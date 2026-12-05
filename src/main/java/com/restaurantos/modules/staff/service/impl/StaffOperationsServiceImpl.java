@@ -34,7 +34,8 @@ public class StaffOperationsServiceImpl implements StaffOperationsService {
   authorize(tenantId,branchId,auth);
   UUID userId=(UUID)auth.getPrincipal();
   return Map.of("roles",dao.roles(tenantId,userId,branchId),
-   "permissions",dao.permissions(tenantId,userId,branchId),"branchId",branchId);
+   "permissions",dao.permissions(tenantId,userId,branchId),"branchId",branchId,
+   "canRecordManualPayment",access.canRecordManualPayment(userId,tenantId,branchId));
  }
  @Transactional(readOnly=true)
  public Map<String,Object> serviceMode(UUID tenantId,UUID branchId,Authentication auth){

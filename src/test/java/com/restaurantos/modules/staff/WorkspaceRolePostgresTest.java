@@ -5,6 +5,7 @@ import com.restaurantos.modules.platform.repository.RestaurantOnboardingDao;
 import com.restaurantos.modules.platform.repository.PlatformSubscriptionDao;
 import com.restaurantos.modules.realtime.security.RealtimeChannelInterceptor;
 import com.restaurantos.modules.staff.dto.StaffAdminDto.InviteStaffRequest;
+import com.restaurantos.modules.staff.dto.StaffAdminDto.UpdateStaffRequest;
 import com.restaurantos.modules.staff.service.StaffAdministrationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.MediaType;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
@@ -107,6 +109,56 @@ class WorkspaceRolePostgresTest {
         assertFalse(subscriptions.hasFreeStaffSeat(tenant));
         assertTrue(subscriptions.hasFreeStaffSeat(otherTenant));
         assertTrue(subscriptions.hasFreeBranch(otherTenant));
+    }
+
+    @Test
+    void ownerCanDelegateAndRevokeManualPaymentsForOneBranch() throws Exception {
+        UUID owner = owner(tenant);
+        StaffRole waiter = invite(owner, "WAITER", false);
+        String waiterToken = token(waiter.user());
+        var ownerAuth = new UsernamePasswordAuthenticationToken(owner, null, List.of());
+        UUID visit = jdbc.queryForObject("SELECT id FROM table_visits WHERE tenant_id=? AND branch_id=?",
+                UUID.class, tenant, branch);
+        String base = "/api/v1/tenants/" + tenant;
+        String checkout = base + "/checkout/" + visit;
+        String branchBody = "{\"branchId\":\"" + branch + "\"}";
+        request(waiterToken,tenant,branch,"checkout").andExpect(status().isForbidden());
+
+        var granted = staff.update(tenant,waiter.user(),
+                new UpdateStaffRequest(branch,"Waiter",null,"WAITER","ACTIVE",true),ownerAuth);
+        assertTrue(granted.canRecordManualPayment());
+        mvc.perform(get(base + "/staff-operations/access").param("branchId",branch.toString())
+                .header("Authorization","Bearer " + waiterToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.canRecordManualPayment").value(true));
+        request(waiterToken,tenant,branch,"checkout").andExpect(status().isOk());
+        request(waiterToken,tenant,sibling,"checkout").andExpect(status().isForbidden());
+        request(waiterToken,otherTenant,foreignBranch,"checkout").andExpect(status().isForbidden());
+        request(waiterToken,tenant,branch,"checkout-settings").andExpect(status().isForbidden());
+        mvc.perform(get(base + "/branches/" + branch + "/closeout")
+                .param("from","2026-01-01T00:00:00Z").param("to","2026-01-01T12:00:00Z")
+                .header("Authorization","Bearer " + waiterToken)).andExpect(status().isForbidden());
+
+        mvc.perform(post(checkout + "/begin").contentType(MediaType.APPLICATION_JSON).content(branchBody)
+                .header("Authorization","Bearer " + waiterToken)).andExpect(status().isOk());
+        mvc.perform(post(checkout + "/resume").contentType(MediaType.APPLICATION_JSON).content(branchBody)
+                .header("Authorization","Bearer " + waiterToken)).andExpect(status().isForbidden());
+        String payment = """
+                {"branchId":"%s","paymentKey":"%s","method":"CASH","amount":50}
+                """.formatted(branch,UUID.randomUUID());
+        for (int attempt=0; attempt<2; attempt++) {
+            mvc.perform(post(checkout + "/confirm").contentType(MediaType.APPLICATION_JSON).content(payment)
+                    .header("Authorization","Bearer " + waiterToken))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.bill.status").value("PAID"));
+        }
+        assertEquals(List.of(waiter.user()),jdbc.queryForList(
+                "SELECT recorded_by FROM table_bill_payments WHERE tenant_id=? AND visit_id=?",UUID.class,tenant,visit));
+        assertFalse(staff.update(tenant,waiter.user(),
+                new UpdateStaffRequest(branch,"Waiter",null,"WAITER","ACTIVE",false),ownerAuth).canRecordManualPayment());
+        request(waiterToken,tenant,branch,"checkout").andExpect(status().isForbidden());
+        assertEquals(2,jdbc.queryForObject("""
+                SELECT count(*) FROM branch_manual_payment_access_audit
+                WHERE tenant_id=? AND branch_id=? AND tenant_user_id=? AND changed_by=?
+                """,Integer.class,tenant,branch,waiter.membership(),owner));
     }
 
     @Test

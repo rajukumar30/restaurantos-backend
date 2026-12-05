@@ -30,4 +30,13 @@ public class VisitBillingAccess {
         }
         return actor;
     }
+
+    public UUID requireCheckoutOperator(UUID tenant, UUID branch, Authentication authentication) {
+        if (authentication != null && authentication.getPrincipal() instanceof UUID actor
+                && access.canRecordManualPayment(actor, tenant, branch)) {
+            features.require(tenant, "GUEST_ORDERING");
+            return actor;
+        }
+        return requireStaff(tenant, branch, authentication);
+    }
 }

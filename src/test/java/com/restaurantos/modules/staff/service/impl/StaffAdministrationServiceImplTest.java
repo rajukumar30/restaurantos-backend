@@ -52,7 +52,7 @@ class StaffAdministrationServiceImplTest {
         when(access.hasTenantWidePermission(auth,tenant,"staff:manage")).thenReturn(true);
         when(dao.lockEditableMembership(tenant,branch,user)).thenReturn(Optional.of(membership));
         assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
-            () -> service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","ACTIVE"),auth)).getStatusCode());
+            () -> service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","ACTIVE",null),auth)).getStatusCode());
         verify(dao,never()).updateStaff(any(),any(),any(),any(),any(),any(),any(),any());
     }
     @Test void checksAccessBeforeListingStaff() {
@@ -63,14 +63,14 @@ class StaffAdministrationServiceImplTest {
     }
     @Test void editRequiresTenantWideManagement(){
         UUID user=UUID.randomUUID();
-        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,()->service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","INACTIVE"),auth)).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,()->service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","INACTIVE",null),auth)).getStatusCode());
         verifyNoInteractions(dao);
     }
     @Test void protectedAccountCannotBeEdited(){
         when(access.hasTenantWidePermission(auth,tenant,"staff:manage")).thenReturn(true);
         UUID user=UUID.randomUUID();
         when(dao.lockEditableMembership(tenant,branch,user)).thenReturn(Optional.empty());
-        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,()->service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","INACTIVE"),auth)).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,()->service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","INACTIVE",null),auth)).getStatusCode());
         verify(dao,never()).updateStaff(any(),any(),any(),any(),any(),any(),any(),any());
     }
     @Test void editsSingleBranchAccountAndUsesInactiveStatus(){
@@ -78,9 +78,9 @@ class StaffAdministrationServiceImplTest {
         UUID user=UUID.randomUUID(),membership=UUID.randomUUID(),role=UUID.randomUUID();
         when(dao.lockEditableMembership(tenant,branch,user)).thenReturn(Optional.of(membership));
         when(dao.findRole(tenant,"WAITER")).thenReturn(role);
-        var result=new StaffMember(user,"Staff","staff@example.com",null,"INACTIVE","Waiter","Main branch");
+        var result=new StaffMember(user,"Staff","staff@example.com",null,"INACTIVE","Waiter","Main branch",false);
         when(dao.list(tenant,branch,false)).thenReturn(List.of(result));
-        assertEquals(result,service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","INACTIVE"),auth));
+        assertEquals(result,service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","INACTIVE",null),auth));
         verify(dao).updateStaff(tenant,branch,membership,user,"Staff",null,"INACTIVE",role);
     }
 }

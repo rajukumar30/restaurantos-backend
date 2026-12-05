@@ -22,6 +22,9 @@ public class TenantAccessService {
     public boolean hasPermission(UUID userId, UUID tenantId, UUID branchId, String permission) {
         return dao.hasPermission(userId, tenantId, branchId, permission);
     }
+    public boolean canRecordManualPayment(UUID userId, UUID tenantId, UUID branchId) {
+        return dao.canRecordManualPayment(userId, tenantId, branchId);
+    }
     public boolean hasTenantWidePermission(Authentication authentication, UUID tenantId, String permission) {
         if (authentication == null || !(authentication.getPrincipal() instanceof UUID userId)) return false;
         return dao.hasTenantWidePermission(userId, tenantId, permission);

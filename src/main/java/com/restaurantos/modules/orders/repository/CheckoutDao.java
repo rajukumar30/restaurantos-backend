@@ -159,8 +159,11 @@ public class CheckoutDao{
  public boolean referenceUsed(Scope s,String method,String ref){return ref!=null&&Boolean.TRUE.equals(jdbc.queryForObject("""
  SELECT EXISTS(SELECT 1 FROM restaurant_order_payments WHERE tenant_id=? AND method=? AND upper(reference)=?)
  """,Boolean.class,s.tenant(),method,ref));}
- public void record(Scope s,UUID key,String method,String ref,BigDecimal amount){
-  jdbc.update("INSERT INTO table_bill_payments(id,tenant_id,visit_id,provider,provider_order_id,provider_payment_id,amount,status,confirmed_at) VALUES(?,?,?,?,?,?,?,'PAID',NOW())",key,s.tenant(),s.visit(),"MANUAL_"+method,ref,key.toString(),amount);
+ public void record(Scope s,UUID key,String method,String ref,BigDecimal amount,UUID actor){
+  jdbc.update("""
+      INSERT INTO table_bill_payments(id,tenant_id,visit_id,provider,provider_order_id,provider_payment_id,amount,status,confirmed_at,recorded_by)
+      VALUES(?,?,?,?,?,?,?,'PAID',NOW(),?)
+      """,key,s.tenant(),s.visit(),"MANUAL_"+method,ref,key.toString(),amount,actor);
  }
  public void allocate(Scope s,Allocation a,String method,String ref,UUID actor){jdbc.update("""
  INSERT INTO restaurant_order_payments(id,tenant_id,branch_id,order_id,amount,method,reference,recorded_by) VALUES(?,?,?,?,?,?,?,?)
