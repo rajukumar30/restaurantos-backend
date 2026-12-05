@@ -1,5 +1,8 @@
 package com.restaurantos.modules.pickup;
 
+import com.restaurantos.modules.growth.repository.PromotionAvailability;
+import com.restaurantos.modules.orders.dto.CheckoutDto.Coupon;
+import com.restaurantos.modules.orders.dto.CheckoutDto.CustomerHistory;
 import com.restaurantos.modules.pickup.PickupDto.Contact;
 import com.restaurantos.modules.pickup.PickupDto.Item;
 import com.restaurantos.modules.pickup.PickupDto.Order;
@@ -37,6 +40,57 @@ class PickupDao {
 
     void enable(UUID tenant, UUID branch, boolean enabled) {
         jdbc.update("UPDATE branches SET pickup_enabled=? WHERE tenant_id=? AND id=?", enabled, tenant, branch);
+    }
+
+    Coupon coupon(UUID tenant, UUID branch, String code, boolean lock) {
+        return jdbc.query("""
+                SELECT p.id,p.code,p.discount_type,p.discount_value,p.minimum_order_amount,p.customer_eligibility,
+                       p.per_customer_limit,p.max_discount,p.minimum_prior_visits
+                """ + PromotionAvailability.FROM
+                + " AND p.code=?" + (lock ? " FOR UPDATE OF p" : ""), (rs, row) ->
+                new Coupon(rs.getObject(1, UUID.class),rs.getString(2),
+                    rs.getString(3),rs.getBigDecimal(4),rs.getBigDecimal(5),rs.getString(6),rs.getObject(7,Integer.class),
+                    rs.getBigDecimal(8),rs.getInt(9)), branch, tenant, code).stream().findFirst().orElse(null);
+    }
+
+    void lockCouponCustomer(UUID tenant, String phone) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", (rs,row) -> 0,tenant+":"+phone);
+    }
+
+    long couponCustomerUses(UUID tenant, UUID promotion, UUID account, String phone) {
+        return jdbc.queryForObject("""
+                SELECT (SELECT count(*) FROM pickup_promotion_reservations r JOIN pickup_orders o ON o.id=r.order_id
+                         WHERE o.tenant_id=? AND r.promotion_id=? AND o.history_account_id=?)
+                     + (SELECT count(*) FROM checkout_promotion_redemptions
+                         WHERE tenant_id=? AND promotion_id=? AND customer_phone=? AND status IN ('RESERVED','REDEEMED'))
+                """, Long.class, tenant,promotion,account,tenant,promotion,phone);
+    }
+
+    CustomerHistory couponCustomerHistory(UUID tenant, UUID account, String phone) {
+        return jdbc.queryForObject("""
+                SELECT (SELECT count(*) FROM pickup_orders WHERE tenant_id=? AND history_account_id=? AND paid_at IS NOT NULL)
+                     + (SELECT count(DISTINCT v.id) FROM restaurant_orders o JOIN table_visits v ON v.id=o.table_visit_id
+                         WHERE o.tenant_id=? AND o.customer_phone=? AND o.status='SERVED' AND v.floor_paid_at IS NOT NULL),
+                   EXISTS (SELECT 1 FROM pickup_promotion_reservations r JOIN pickup_orders o ON o.id=r.order_id
+                        JOIN restaurant_promotions p ON p.id=r.promotion_id
+                        WHERE o.tenant_id=? AND o.history_account_id=? AND o.paid_at IS NULL AND p.customer_eligibility='NEW')
+                   OR EXISTS (SELECT 1 FROM checkout_promotion_redemptions r JOIN restaurant_promotions p ON p.id=r.promotion_id
+                        WHERE r.tenant_id=? AND r.customer_phone=? AND r.status='RESERVED' AND p.customer_eligibility='NEW')
+                """, (rs,row) -> new CustomerHistory(rs.getLong(1),rs.getBoolean(2)),
+                tenant,account,tenant,phone,tenant,account,tenant,phone);
+    }
+
+    boolean reserveCoupon(UUID tenant, UUID branch, UUID order, UUID promotion, String code, long discount) {
+        int updated = jdbc.update("UPDATE restaurant_promotions SET usage_count=usage_count+1 WHERE tenant_id=? AND id=? AND EXISTS(SELECT 1 "
+                + PromotionAvailability.FROM + " AND p.id=?)",tenant,promotion,branch,tenant,promotion);
+        if (updated != 1) return false;
+        jdbc.update("INSERT INTO pickup_promotion_reservations(order_id,promotion_id,code,discount_paise) VALUES(?,?,?,?)",
+                order,promotion,code,discount);
+        return true;
+    }
+
+    void lockCheckoutToken(String tokenHash) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", (rs,row) -> 0,"pickup:" + tokenHash);
     }
 
     CheckoutRow checkout(String tokenHash, boolean lock) {
@@ -193,8 +247,9 @@ class PickupDao {
 
     Order tracking(UUID branch, String tokenHash) {
         return jdbc.query("""
-                SELECT id, pickup_number, amount_paise, paid_at, notes FROM pickup_orders
-                WHERE branch_id=? AND guest_token_hash=?
+                SELECT o.id,o.pickup_number,o.amount_paise,o.paid_at,o.notes,r.code AS coupon_code,r.discount_paise
+                FROM pickup_orders o LEFT JOIN pickup_promotion_reservations r ON r.order_id=o.id
+                WHERE o.branch_id=? AND o.guest_token_hash=?
                 """, (rs, n) -> header(rs, null), branch, tokenHash).stream().findFirst().map(this::withItems).orElse(null);
     }
 
@@ -202,8 +257,8 @@ class PickupDao {
         String fields = includeContact ? ", o.guest_name, o.guest_phone, o.guest_contact_ciphertext" : "";
         String sort = collected ? "o.paid_at DESC, o.id DESC" : "o.paid_at";
         List<Order> headers = jdbc.query("""
-                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at, o.notes%s
-                FROM pickup_orders o
+                SELECT o.id, o.pickup_number, o.amount_paise, o.paid_at, o.notes,r.code AS coupon_code,r.discount_paise%s
+                FROM pickup_orders o LEFT JOIN pickup_promotion_reservations r ON r.order_id=o.id
                 WHERE o.tenant_id=? AND o.branch_id=? AND o.paid_at IS NOT NULL
                 AND EXISTS (SELECT 1 FROM pickup_items i WHERE i.order_id=o.id AND i.status <> 'COLLECTED') <> ?
                 ORDER BY %s LIMIT 150
@@ -237,7 +292,7 @@ class PickupDao {
             return result;
         });
         return headers.stream().map(h -> new Order(h.id(), h.pickupNumber(), h.amountPaise(), h.paidAt(),
-                items.getOrDefault(h.id(), List.of()), h.notes(), h.contact())).toList();
+                items.getOrDefault(h.id(), List.of()), h.notes(), h.contact(), h.couponCode(), h.discountPaise())).toList();
     }
 
     List<String> readyNumbers(UUID branch) {
@@ -268,7 +323,7 @@ class PickupDao {
         var paid = rs.getTimestamp("paid_at");
         Instant paidAt = paid == null ? null : paid.toInstant();
         return new Order(rs.getObject("id", UUID.class), paid == null ? null : number(rs.getLong("pickup_number")),
-                rs.getLong("amount_paise"), paidAt, List.of(), rs.getString("notes"), contact);
+                rs.getLong("amount_paise"), paidAt, List.of(), rs.getString("notes"), contact, rs.getString("coupon_code"), rs.getLong("discount_paise"));
     }
 
     private Order withItems(Order order) {
@@ -276,7 +331,7 @@ class PickupDao {
                 SELECT id, name, quantity, unit_price_paise, prep_minutes, status
                 FROM pickup_items WHERE order_id=? ORDER BY prep_minutes, id
                 """, this::item, order.id());
-        return new Order(order.id(), order.pickupNumber(), order.amountPaise(), order.paidAt(), items, order.notes(), order.contact());
+        return new Order(order.id(), order.pickupNumber(), order.amountPaise(), order.paidAt(), items, order.notes(), order.contact(), order.couponCode(), order.discountPaise());
     }
 
     private Item item(ResultSet rs, int row) throws SQLException {

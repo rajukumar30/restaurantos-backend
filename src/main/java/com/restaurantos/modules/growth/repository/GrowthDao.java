@@ -46,7 +46,13 @@ public class GrowthDao {
    CROSS JOIN LATERAL (SELECT min(created_at) FILTER(WHERE status='RESERVED') AS oldest,count(*) FILTER(WHERE status='RESERVED') AS reserved,
     count(*) FILTER(WHERE status='REDEEMED') AS redeemed,count(*) FILTER(WHERE status='RELEASED') AS released,
     coalesce(sum(discount) FILTER(WHERE status='REDEEMED'),0) AS spend
-    FROM checkout_promotion_redemptions WHERE tenant_id=p.tenant_id AND promotion_id=p.id) stats
+    FROM (
+      SELECT created_at,status,discount FROM checkout_promotion_redemptions WHERE tenant_id=p.tenant_id AND promotion_id=p.id
+      UNION ALL
+      SELECT r.created_at,CASE WHEN o.paid_at IS NULL THEN 'RESERVED' ELSE 'REDEEMED' END,r.discount_paise / 100.0
+      FROM pickup_promotion_reservations r JOIN pickup_orders o ON o.id=r.order_id
+      WHERE o.tenant_id=p.tenant_id AND r.promotion_id=p.id
+    ) ledger) stats
    ORDER BY p.created_at DESC,p.id
    """,tenantId);
  }

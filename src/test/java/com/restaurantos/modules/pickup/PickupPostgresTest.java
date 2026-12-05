@@ -303,6 +303,81 @@ class PickupPostgresTest {
         assertNull(service.orders(tenant, branch, true, kitchen).getFirst().contact());
     }
 
+    @Test void onlyOneConcurrentCheckoutCanReserveTheLastUseAndReceiptMatchesTheCapture() throws Exception {
+        var source = new DriverManagerDataSource(System.getenv("ORVILO_TEST_DATABASE"), "orvilo", "test");
+        var jdbc = new JdbcTemplate(source);
+        var json = new ObjectMapper();
+        UUID tenant = UUID.randomUUID(), branch = UUID.randomUUID(), promo = UUID.randomUUID(), dish = UUID.randomUUID();
+        jdbc.update("INSERT INTO tenants(id,name,slug,subdomain,service_type) VALUES(?,'Coupon fixture',?,?,'SELF_SERVICE_DINE_IN')",
+                tenant, tenant.toString(), tenant.toString());
+        jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code,pickup_enabled) VALUES(?,?,'Counter','C',true)", branch, tenant);
+        jdbc.update("""
+                INSERT INTO restaurant_promotions(id,tenant_id,branch_id,code,discount_type,discount_value,minimum_order_amount,
+                    starts_at,ends_at,usage_limit,max_discount)
+                VALUES(?,?,?,'LASTONE','PERCENT',20,100,now()-interval '1 hour',now()+interval '1 hour',1,25)
+                """, promo,tenant,branch);
+        var gateway = mock(PickupGateway.class);
+        var merchant = new PickupGateway.Merchant("rzp_test_fixture","test-secret","webhook");
+        when(gateway.merchant(branch)).thenReturn(merchant);
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        when(gateway.createOrder(eq(merchant),any(),eq(12500L),eq("INR"))).thenReturn("order_"+suffix);
+        when(gateway.validWebhook(eq(merchant),any(),eq("verified"))).thenReturn(true);
+        var menus = mock(PublicRestaurantMenuService.class);
+        when(menus.getMenu(tenant.toString(),branch)).thenReturn(new RestaurantMenu("Fixture",tenant.toString(),
+                List.of(),branch,"Counter",List.of(new MenuCategory(UUID.randomUUID(),"Menu",null,0,
+                        List.of(new MenuItem(dish,"Meal",null,new BigDecimal("150.00"),"VEG",5))))));
+        var dao = new PickupDao(jdbc,new PickupContactEncryption(json,"",""));
+        var service = new PickupService(dao,gateway,menus,mock(TenantAccessService.class),mock(TenantFeatureAccess.class),
+                json,new DataSourceTransactionManager(source));
+        var items = List.of(new Choice(dish,1));
+        var discounted = new CheckoutRequest(items,"Guest","+919876543210",null,12500L,"lastone");
+        assertEquals(new Quote(15000,2500,12500,"LASTONE"),service.quote(branch,discounted,null));
+        assertEquals(new Quote(15000,0,15000,null),
+                service.quote(branch,new CheckoutRequest(items,"Guest","+919876543210",null),null));
+        jdbc.update("UPDATE restaurant_promotions SET customer_eligibility='RETURNING' WHERE id=?",promo);
+        assertEquals(400,assertThrows(ResponseStatusException.class,()->service.quote(branch,discounted,null)).getStatusCode().value());
+        jdbc.update("UPDATE restaurant_promotions SET customer_eligibility='ALL',starts_at=now()-interval '2 hours',ends_at=now()-interval '1 hour' WHERE id=?",promo);
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->service.quote(branch,discounted,null)).getStatusCode().value());
+        jdbc.update("UPDATE restaurant_promotions SET ends_at=now()+interval '1 hour' WHERE id=?",promo);
+        assertEquals(0,jdbc.queryForObject("SELECT usage_count FROM restaurant_promotions WHERE id=?",Integer.class,promo));
+
+        String one = "ab".repeat(32), two = "cd".repeat(32);
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var results = executor.<Integer>invokeAll(List.of(
+                    () -> attemptCouponCheckout(service,branch,one,discounted,start),
+                    () -> attemptCouponCheckout(service,branch,two,discounted,start)));
+            assertEquals(List.of(200,409),List.of(results.get(0).get(),results.get(1).get()).stream().sorted().toList());
+            String winner = results.get(0).get() == 200 ? one : two;
+            assertEquals(12500,service.checkout(branch,winner,discounted).amountPaise());
+            verify(gateway,times(1)).createOrder(eq(merchant),any(),eq(12500L),eq("INR"));
+            assertEquals(1,jdbc.queryForObject("SELECT usage_count FROM restaurant_promotions WHERE id=?",Integer.class,promo));
+            service.webhook(branch,captured(suffix,15000),"verified");
+            assertNull(service.track(branch,winner).pickupNumber());
+            service.webhook(branch,captured(suffix,12500),"verified");
+            service.webhook(branch,captured(suffix,12500),"verified");
+            var receipt = service.track(branch,winner);
+            assertNotNull(receipt.pickupNumber());
+            assertEquals("LASTONE",receipt.couponCode());
+            assertEquals(2500,receipt.discountPaise());
+            assertEquals(12500,receipt.amountPaise());
+            assertEquals(receipt.amountPaise()+receipt.discountPaise(),
+                    receipt.items().stream().mapToLong(item->item.quantity()*item.unitPricePaise()).sum());
+            assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM pickup_promotion_reservations WHERE promotion_id=?",Integer.class,promo));
+        }
+    }
+
+    private Integer attemptCouponCheckout(PickupService service,UUID branch,String token,CheckoutRequest request,
+                                          java.util.concurrent.CyclicBarrier start) throws Exception {
+        start.await(5,java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            service.checkout(branch,token,request);
+            return 200;
+        } catch (ResponseStatusException error) {
+            return error.getStatusCode().value();
+        }
+    }
+
     private Authentication staff(JdbcTemplate jdbc, UUID user, UUID tenant, UUID branch, String role, boolean contact) {
         UUID membership = UUID.randomUUID(), roleId = UUID.randomUUID();
         jdbc.update("INSERT INTO app_users(id,name,email,password_hash) VALUES(?,?,?,'fixture')",

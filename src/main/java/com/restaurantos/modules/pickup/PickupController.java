@@ -32,16 +32,29 @@ public class PickupController {
         return ApiResponse.success("Pickup menu", service.menu(branch));
     }
 
+    @PostMapping("/public/pickup/{branch}/quote")
+    ResponseEntity<ApiResponse<Quote>> quote(@PathVariable UUID branch, @Valid @RequestBody CheckoutRequest request,
+            HttpServletRequest http, @RequestHeader(value="Authorization",required=false) String authorization) {
+        limit.check(http.getRemoteAddr());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success("Pickup quote",
+                service.quote(branch, request, account(branch, request.guestPhone(), authorization))));
+    }
+
     @PostMapping("/public/pickup/{branch}/checkout")
     ApiResponse<Checkout> checkout(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
                                    @Valid @RequestBody CheckoutRequest request, HttpServletRequest http,
                                    @RequestHeader(value="Authorization",required=false) String authorization) {
         limit.check(http.getRemoteAddr());
-        UUID account = authorization == null ? null : history.accountForPickup(branch, request.guestPhone(), authorization);
+        return ApiResponse.success("Pickup checkout",
+                service.checkout(branch, token, request, account(branch, request.guestPhone(), authorization)));
+    }
+
+    private UUID account(UUID branch, String phone, String authorization) {
+        UUID account = authorization == null ? null : history.accountForPickup(branch, phone, authorization);
         if (authorization != null && account == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Verify the checkout phone number again.");
         }
-        return ApiResponse.success("Pickup checkout", service.checkout(branch, token, request, account));
+        return account;
     }
 
     @PostMapping("/public/pickup/{branch}/verify")

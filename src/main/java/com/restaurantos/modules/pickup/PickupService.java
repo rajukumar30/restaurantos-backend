@@ -2,6 +2,7 @@ package com.restaurantos.modules.pickup;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.restaurantos.modules.growth.service.PromotionAmounts;
 import com.restaurantos.modules.pickup.PickupDto.*;
 import com.restaurantos.modules.platform.TenantFeatureAccess;
 import com.restaurantos.modules.staff.TenantAccessService;
@@ -9,6 +10,7 @@ import com.restaurantos.modules.tables.dto.PublicRestaurantDto.RestaurantMenu;
 import com.restaurantos.modules.tables.dto.PublicRestaurantDto.MenuItem;
 import com.restaurantos.modules.tables.service.PublicRestaurantMenuService;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -27,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class PickupService {
     private record Line(Choice choice, MenuItem item, long unitPrice) {}
+    private record PricedQuote(List<Line> lines, Quote quote, UUID promotion) {}
     private final PickupDao dao;
     private final PickupGateway gateway;
     private final PublicRestaurantMenuService menus;
@@ -66,15 +69,17 @@ public class PickupService {
 
     Checkout checkout(UUID branch, String token, CheckoutRequest request, UUID historyAccount) {
         String tokenHash = tokenHash(token);
-        Set<UUID> unique = new HashSet<>();
-        if (!request.items().stream().allMatch(item -> unique.add(item.itemId()))) {
-            throw error(HttpStatus.BAD_REQUEST, "An item appeared twice in the cart.");
+        String code = couponCode(request);
+        if (code != null && request.expectedAmountPaise() == null) {
+            throw error(HttpStatus.BAD_REQUEST, "Review the discounted quote before paying.");
         }
-        String cartHash = hash(request.items().stream().sorted(Comparator.comparing(Choice::itemId))
-                .map(choice -> choice.itemId() + ":" + choice.quantity()).collect(Collectors.joining(",")));
+        String cart = request.items().stream().sorted(Comparator.comparing(Choice::itemId))
+                .map(choice -> choice.itemId() + ":" + choice.quantity()).collect(Collectors.joining(","));
+        // Preserve the original idempotency fingerprint for existing non-discounted checkouts.
+        String cartHash = hash(code == null ? cart : cart + "|coupon:" + code);
         var merchant = gateway.merchant(branch);
         var quote = Objects.requireNonNull(checkoutTransaction.execute(status ->
-                prepareQuote(branch, tokenHash, cartHash, merchant, request, historyAccount)));
+                prepareQuote(branch, tokenHash, cartHash, merchant, request, historyAccount, code)));
         if (quote.paid()) return new Checkout(null, null, quote.amount(), true);
         if (quote.gatewayOrder() != null) {
             return new Checkout(merchant.keyId(), quote.gatewayOrder(), quote.amount(), false);
@@ -94,12 +99,22 @@ public class PickupService {
         return new Checkout(merchant.keyId(), gatewayOrder, quote.amount(), false);
     }
 
-    private PickupDao.CheckoutRow prepareQuote(UUID branch, String tokenHash, String cartHash,
-                                               PickupGateway.Merchant merchant, CheckoutRequest request, UUID historyAccount) {
-        var existing = dao.checkout(tokenHash, true);
-        if (existing != null) return reuseQuote(existing, branch, cartHash, merchant, request);
-        var contact = requireContact(request);
-        var settings = openBranch(branch, true);
+    @Transactional(readOnly = true)
+    Quote quote(UUID branch, CheckoutRequest request, UUID historyAccount) {
+        var settings = openBranch(branch, false);
+        return price(settings, branch, request, historyAccount, couponCode(request), false).quote();
+    }
+
+    private String couponCode(CheckoutRequest request) {
+        return request.couponCode() == null ? null : request.couponCode().toUpperCase(Locale.ROOT);
+    }
+
+    private PricedQuote price(PickupDao.Branch settings, UUID branch, CheckoutRequest request, UUID historyAccount,
+                              String code, boolean lock) {
+        Set<UUID> unique = new HashSet<>();
+        if (!request.items().stream().allMatch(item -> unique.add(item.itemId()))) {
+            throw error(HttpStatus.BAD_REQUEST, "An item appeared twice in the cart.");
+        }
         Map<UUID, MenuItem> available = menus.getMenu(settings.slug(), branch).categories().stream()
                 .flatMap(category -> category.items().stream()).filter(MenuItem::available)
                 .collect(Collectors.toMap(MenuItem::id, Function.identity()));
@@ -108,18 +123,61 @@ public class PickupService {
             if (item == null) throw error(HttpStatus.CONFLICT, "An item is sold out or has been removed. Refresh the menu.");
             return new Line(choice, item, item.price().movePointRight(2).longValueExact());
         }).toList();
-        long amount = lines.stream().mapToLong(line -> line.unitPrice() * line.choice().quantity()).sum();
-        if (request.expectedAmountPaise() != null && amount != request.expectedAmountPaise()) {
-            throw error(HttpStatus.CONFLICT, "Menu prices changed. Review the new total before paying.");
+        long subtotal = lines.stream().mapToLong(line -> line.unitPrice() * line.choice().quantity()).sum();
+        long discount = 0;
+        UUID promotion = null;
+        if (code != null) {
+            var coupon = dao.coupon(settings.tenantId(), branch, code, lock);
+            if (coupon == null) throw error(HttpStatus.CONFLICT, "This coupon is no longer available.");
+            if (!"ALL".equals(coupon.eligibility()) || coupon.perCustomerLimit() != null) {
+                if (historyAccount == null) {
+                    throw error(HttpStatus.BAD_REQUEST, "Verify your checkout phone number from Account to use this coupon.");
+                }
+                if (lock) dao.lockCouponCustomer(settings.tenantId(), request.guestPhone());
+                var history = dao.couponCustomerHistory(settings.tenantId(),historyAccount,request.guestPhone());
+                if (("NEW".equals(coupon.eligibility()) && (history.paidVisits() > 0 || history.newOfferReserved()))
+                    || ("RETURNING".equals(coupon.eligibility()) && history.paidVisits() < coupon.minimumPriorVisits())
+                    || (coupon.perCustomerLimit() != null && dao.couponCustomerUses(settings.tenantId(),coupon.id(),
+                        historyAccount,request.guestPhone()) >= coupon.perCustomerLimit())) {
+                    throw error(HttpStatus.BAD_REQUEST, "Coupon eligibility or customer usage limit not met.");
+                }
+            }
+            var subtotalRupees = BigDecimal.valueOf(subtotal, 2);
+            if (subtotalRupees.compareTo(coupon.minimum()) < 0) {
+                throw error(HttpStatus.BAD_REQUEST, "Minimum order amount for this coupon was not met.");
+            }
+            discount = PromotionAmounts.discount(
+                    coupon.type(),coupon.value(),coupon.maxDiscount(),subtotalRupees).movePointRight(2).longValueExact();
+            if (discount <= 0) throw error(HttpStatus.BAD_REQUEST, "This coupon does not discount the current cart.");
+            promotion = coupon.id();
         }
-        if (amount < 100) {
-            throw error(HttpStatus.BAD_REQUEST, "The pickup order total must be at least ₹1.");
+        long amount = subtotal - discount;
+        if (amount < 100) throw error(HttpStatus.BAD_REQUEST, "The pickup order total must be at least ₹1.");
+        return new PricedQuote(lines, new Quote(subtotal,discount,amount,code),promotion);
+    }
+
+    private PickupDao.CheckoutRow prepareQuote(UUID branch, String tokenHash, String cartHash,
+                 PickupGateway.Merchant merchant, CheckoutRequest request, UUID historyAccount, String code) {
+        dao.lockCheckoutToken(tokenHash);
+        var existing = dao.checkout(tokenHash, true);
+        if (existing != null) return reuseQuote(existing, branch, cartHash, merchant, request);
+        var contact = requireContact(request);
+        var settings = openBranch(branch, true);
+        var priced = price(settings, branch, request, historyAccount, code, true);
+        var quote = priced.quote();
+        if (request.expectedAmountPaise() != null && quote.amountPaise() != request.expectedAmountPaise()) {
+            throw error(HttpStatus.CONFLICT, "Your total changed. Review the new quote before paying.");
         }
         UUID id = UUID.randomUUID();
-        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount, contact, orderNotes(request), historyAccount)) {
+        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(),
+                quote.amountPaise(), contact, orderNotes(request), historyAccount)) {
             return reuseQuote(dao.checkout(tokenHash, true), branch, cartHash, merchant, request);
         }
-        lines.forEach(line -> dao.insertItem(id, line.item().id(), line.item().name(),
+        if (priced.promotion() != null && !dao.reserveCoupon(settings.tenantId(), branch, id, priced.promotion(),
+                code, quote.discountPaise())) {
+            throw error(HttpStatus.CONFLICT, "This coupon is no longer available.");
+        }
+        priced.lines().forEach(line -> dao.insertItem(id, line.item().id(), line.item().name(),
                 line.choice().quantity(), line.unitPrice(), line.item().prepTimeMinutes()));
         dao.ensurePaymentAttempt(id);
         return dao.checkout(tokenHash, false);
@@ -135,7 +193,9 @@ public class PickupService {
         if (merchant == null || !row.merchantKey().equals(merchant.keyId())) {
             throw error(HttpStatus.CONFLICT, "Payment settings changed. Contact the restaurant about this checkout.");
         }
-        dao.updateGuestDetails(settings.tenantId(), branch, row.id(), requireContact(request), orderNotes(request));
+        if (request.couponCode() == null) {
+            dao.updateGuestDetails(settings.tenantId(), branch, row.id(), requireContact(request), orderNotes(request));
+        }
         dao.ensurePaymentAttempt(row.id());
         return row;
     }

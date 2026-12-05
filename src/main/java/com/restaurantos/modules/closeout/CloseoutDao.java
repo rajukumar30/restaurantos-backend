@@ -123,9 +123,14 @@ class CloseoutDao {
                     SELECT COALESCE(SUM(amount) FILTER (WHERE channel='ELECTRONIC'),0) AS electronic,
                         COALESCE(SUM(amount) FILTER (WHERE channel='CASH'),0) AS cash FROM captured
                 ), discounts AS (
-                    SELECT COALESCE(SUM(d.discount*100),0) AS amount FROM checkout_promotion_redemptions d
-                    WHERE d.tenant_id=:tenant AND d.branch_id=:branch AND d.status='REDEEMED'
-                        AND EXISTS (SELECT 1 FROM captured c WHERE c.visit_id=d.visit_id)
+                    SELECT COALESCE(SUM(amount),0) AS amount FROM (
+                        SELECT d.discount*100 AS amount FROM checkout_promotion_redemptions d
+                        WHERE d.tenant_id=:tenant AND d.branch_id=:branch AND d.status='REDEEMED'
+                            AND EXISTS (SELECT 1 FROM captured c WHERE c.visit_id=d.visit_id)
+                        UNION ALL
+                        SELECT r.discount_paise FROM pickup_promotion_reservations r
+                        JOIN captured c ON c.source='PICKUP' AND c.id=r.order_id
+                    ) lines
                 ), refunds AS (
                     SELECT COALESCE(SUM(amount_paise) FILTER (WHERE channel='ELECTRONIC'
                             AND completed_at>=:from AND completed_at<:to),0) AS electronic,
