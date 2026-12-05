@@ -3,6 +3,7 @@ import com.restaurantos.common.validation.InputRules;
 
 import com.restaurantos.modules.platform.dto.PlatformRestaurantDto.*;
 import com.restaurantos.modules.platform.repository.PlatformRestaurantDirectoryDao;
+import com.restaurantos.modules.platform.repository.PlatformSubscriptionDao;
 import com.restaurantos.modules.platform.service.PlatformRestaurantDirectoryService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -15,7 +16,12 @@ import java.util.UUID;
 @Service
 public class PlatformRestaurantDirectoryServiceImpl implements PlatformRestaurantDirectoryService {
     private final PlatformRestaurantDirectoryDao dao;
-    public PlatformRestaurantDirectoryServiceImpl(PlatformRestaurantDirectoryDao dao) { this.dao = dao; }
+    private final PlatformSubscriptionDao subscriptions;
+
+    public PlatformRestaurantDirectoryServiceImpl(PlatformRestaurantDirectoryDao dao, PlatformSubscriptionDao subscriptions) {
+        this.dao = dao;
+        this.subscriptions = subscriptions;
+    }
 
     @Override @Transactional(readOnly = true)
     public List<Restaurant> list(String search, int page) {
@@ -49,6 +55,7 @@ public class PlatformRestaurantDirectoryServiceImpl implements PlatformRestauran
     public BranchDetail updateBranch(UUID tenantId, UUID branchId, UpdateBranch request, Authentication authentication) {
         UUID actor = actor(authentication);
         find(tenantId);
+        subscriptions.lockTenant(tenantId);
         BranchDetail before = dao.branchForUpdate(tenantId, branchId);
         if (before == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Branch not found");
         String name = request.name() == null ? before.name() : request.name().strip();
@@ -60,6 +67,9 @@ public class PlatformRestaurantDirectoryServiceImpl implements PlatformRestauran
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid 10-digit Indian contact number");
         if (!"ACTIVE".equals(status) && !"INACTIVE".equals(status))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid branch status");
+        if ("ACTIVE".equals(status) && !"ACTIVE".equals(before.status()) && !subscriptions.hasFreeBranch(tenantId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This plan’s active branch limit has been reached.");
+        }
         dao.updateBranch(tenantId, branchId, name, phone, status);
         dao.audit(actor, tenantId, "BRANCH_PROFILE_UPDATED");
         return new BranchDetail(before.id(), name, before.branchCode(), phone, status,

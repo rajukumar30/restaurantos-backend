@@ -39,6 +39,14 @@ public class StaffAdministrationDao {
             Integer.class, email);
         return count != null && count > 0;
     }
+    public boolean isActiveMember(UUID tenant, UUID membership) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (
+                SELECT 1 FROM tenant_users tu JOIN app_users u ON u.id=tu.user_id
+                WHERE tu.tenant_id=? AND tu.id=? AND tu.status='ACTIVE' AND u.status='ACTIVE'
+            )
+            """, Boolean.class, tenant, membership));
+    }
     public UUID findRole(UUID tenantId, String roleKey) {
         return jdbc.query("SELECT id FROM roles WHERE tenant_id=? AND role_key=?",
             (rs,i) -> rs.getObject(1,UUID.class), tenantId, roleKey).stream().findFirst().orElse(null);

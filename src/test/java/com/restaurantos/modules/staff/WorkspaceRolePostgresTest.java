@@ -2,6 +2,7 @@ package com.restaurantos.modules.staff;
 
 import com.restaurantos.modules.auth.JwtService;
 import com.restaurantos.modules.platform.repository.RestaurantOnboardingDao;
+import com.restaurantos.modules.platform.repository.PlatformSubscriptionDao;
 import com.restaurantos.modules.realtime.security.RealtimeChannelInterceptor;
 import com.restaurantos.modules.staff.dto.StaffAdminDto.InviteStaffRequest;
 import com.restaurantos.modules.staff.service.StaffAdministrationService;
@@ -54,6 +55,7 @@ class WorkspaceRolePostgresTest {
     @Autowired private JwtService jwt;
     @Autowired private StaffAdministrationService staff;
     @Autowired private RestaurantOnboardingDao onboarding;
+    @Autowired private PlatformSubscriptionDao subscriptions;
     @Autowired private RealtimeChannelInterceptor realtime;
 
     private static final UUID PLATFORM_USER = UUID.randomUUID();
@@ -89,6 +91,22 @@ class WorkspaceRolePostgresTest {
         seedOrder(tenant, branch, "MAIN", "MATRIX-MAIN");
         seedOrder(tenant, sibling, "SECOND", "MATRIX-SECOND");
         seedOrder(otherTenant, foreignBranch, "OTHER", "MATRIX-OTHER");
+    }
+
+    @Test
+    void ownerCanOperateAloneAndDoesNotConsumeTheStaffSeat() throws Exception {
+        jdbc.update("UPDATE platform_subscription_plans SET staff_seat_limit=1,branch_limit=2 WHERE id=?", plan);
+        UUID owner = owner(tenant);
+        String token = token(owner);
+        request(token,tenant,branch,"orders").andExpect(status().isOk());
+        request(token,tenant,branch,"checkout").andExpect(status().isOk());
+        assertTrue(subscriptions.hasFreeStaffSeat(tenant));
+        assertFalse(subscriptions.hasFreeBranch(tenant));
+
+        invite(owner,"WAITER",false);
+        assertFalse(subscriptions.hasFreeStaffSeat(tenant));
+        assertTrue(subscriptions.hasFreeStaffSeat(otherTenant));
+        assertTrue(subscriptions.hasFreeBranch(otherTenant));
     }
 
     @Test

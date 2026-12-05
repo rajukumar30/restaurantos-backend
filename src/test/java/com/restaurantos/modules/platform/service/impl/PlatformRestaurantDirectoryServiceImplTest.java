@@ -2,6 +2,7 @@ package com.restaurantos.modules.platform.service.impl;
 
 import com.restaurantos.modules.platform.dto.PlatformRestaurantDto.*;
 import com.restaurantos.modules.platform.repository.PlatformRestaurantDirectoryDao;
+import com.restaurantos.modules.platform.repository.PlatformSubscriptionDao;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -12,7 +13,8 @@ import static org.mockito.Mockito.*;
 
 class PlatformRestaurantDirectoryServiceImplTest {
     private final PlatformRestaurantDirectoryDao dao = mock(PlatformRestaurantDirectoryDao.class);
-    private final PlatformRestaurantDirectoryServiceImpl service = new PlatformRestaurantDirectoryServiceImpl(dao);
+    private final PlatformSubscriptionDao subscriptions = mock(PlatformSubscriptionDao.class);
+    private final PlatformRestaurantDirectoryServiceImpl service = new PlatformRestaurantDirectoryServiceImpl(dao, subscriptions);
     private final UUID tenant = UUID.randomUUID(), actor = UUID.randomUUID();
     private UsernamePasswordAuthenticationToken auth() { return new UsernamePasswordAuthenticationToken(actor, null); }
     private Restaurant restaurant() { return new Restaurant(tenant, "Original", "original", "original", "ACTIVE", null); }
@@ -53,5 +55,14 @@ class PlatformRestaurantDirectoryServiceImplTest {
             new UpdateBranch("New name", "+919876543210", null), auth());
         assertEquals("MAIN", updated.branchCode());
         verify(dao).updateBranch(tenant, branch, "New name", "+919876543210", "ACTIVE");
+    }
+    @Test void blocksReactivationWhenBranchLimitIsReached() {
+        UUID branch = UUID.randomUUID();
+        when(dao.find(tenant)).thenReturn(restaurant());
+        when(dao.branchForUpdate(tenant, branch)).thenReturn(
+            new BranchDetail(branch, "Main", "MAIN", null, "INACTIVE", "Asia/Kolkata", "{}"));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> service.updateBranch(tenant, branch, new UpdateBranch(null, null, "ACTIVE"), auth())).getStatusCode());
+        verify(dao, never()).updateBranch(any(), any(), any(), any(), any());
     }
 }

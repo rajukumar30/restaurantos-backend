@@ -1,5 +1,6 @@
 package com.restaurantos.modules.staff.service.impl;
 
+import com.restaurantos.modules.platform.repository.PlatformSubscriptionDao;
 import com.restaurantos.modules.staff.TenantAccessService;
 import com.restaurantos.modules.staff.dto.StaffAdminDto.*;
 import com.restaurantos.modules.staff.repository.StaffAdministrationDao;
@@ -18,9 +19,10 @@ public class StaffAdministrationServiceImpl implements StaffAdministrationServic
     private final StaffAdministrationDao dao;
     private final PasswordEncoder encoder;
     private final TenantAccessService access;
+    private final PlatformSubscriptionDao subscriptions;
     public StaffAdministrationServiceImpl(StaffAdministrationDao dao, PasswordEncoder encoder,
-                                          TenantAccessService access) {
-        this.dao = dao; this.encoder = encoder; this.access = access;
+                                          TenantAccessService access, PlatformSubscriptionDao subscriptions) {
+        this.dao = dao; this.encoder = encoder; this.access = access; this.subscriptions = subscriptions;
     }
 
     @Override @Transactional(readOnly = true)
@@ -39,10 +41,12 @@ public class StaffAdministrationServiceImpl implements StaffAdministrationServic
         if ("MANAGER".equals(roleKey) && !access.hasTenantWidePermission(auth, tenantId, "staff:manage")) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a tenant owner can assign the manager role.");
         }
+        subscriptions.lockTenant(tenantId);
         if (dao.emailExists(req.email())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "This email already has an account. Multi-tenant staff invitations are not enabled yet.");
         }
+        requireFreeSeat(tenantId);
         UUID userId = UUID.randomUUID(), tenantUserId = UUID.randomUUID(), branchUserId = UUID.randomUUID();
         UUID roleId = ensureRole(tenantId, roleKey);
         dao.createUser(userId, req.name().trim(), req.email().toLowerCase(Locale.ROOT),
@@ -86,11 +90,22 @@ public class StaffAdministrationServiceImpl implements StaffAdministrationServic
         String status=req.accountStatus().trim().toUpperCase(Locale.ROOT);
         if(!ROLES.contains(role)||!Set.of("ACTIVE","INACTIVE").contains(status))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Select a valid staff role and account status.");
+        subscriptions.lockTenant(tenantId);
         UUID membership=dao.lockEditableMembership(tenantId,req.branchId(),userId).orElseThrow(()->
             new ResponseStatusException(HttpStatus.FORBIDDEN,"This account is protected, shared across workspaces, or not assigned to this branch."));
+        if ("ACTIVE".equals(status) && !dao.isActiveMember(tenantId,membership)) {
+            requireFreeSeat(tenantId);
+        }
         UUID roleId=ensureRole(tenantId,role);
         dao.updateStaff(tenantId,req.branchId(),membership,userId,req.name().trim(),req.phone(),status,roleId);
         return dao.list(tenantId,req.branchId(),false).stream().filter(p->p.userId().equals(userId)).findFirst()
             .orElseThrow(()->new ResponseStatusException(HttpStatus.CONFLICT,"Staff account could not be refreshed."));
+    }
+
+    private void requireFreeSeat(UUID tenantId) {
+        if (!subscriptions.hasFreeStaffSeat(tenantId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Your plan’s staff limit has been reached. Deactivate a staff account or change plans to add another.");
+        }
     }
 }

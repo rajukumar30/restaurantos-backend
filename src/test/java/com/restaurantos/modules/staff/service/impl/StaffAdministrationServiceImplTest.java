@@ -1,5 +1,6 @@
 package com.restaurantos.modules.staff.service.impl;
 
+import com.restaurantos.modules.platform.repository.PlatformSubscriptionDao;
 import com.restaurantos.modules.staff.TenantAccessService;
 import com.restaurantos.modules.staff.dto.StaffAdminDto.*;
 import com.restaurantos.modules.staff.repository.StaffAdministrationDao;
@@ -17,7 +18,8 @@ class StaffAdministrationServiceImplTest {
     private final StaffAdministrationDao dao = mock(StaffAdministrationDao.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
     private final TenantAccessService access = mock(TenantAccessService.class);
-    private final StaffAdministrationServiceImpl service = new StaffAdministrationServiceImpl(dao,encoder,access);
+    private final PlatformSubscriptionDao subscriptions = mock(PlatformSubscriptionDao.class);
+    private final StaffAdministrationServiceImpl service = new StaffAdministrationServiceImpl(dao,encoder,access,subscriptions);
     private final UUID tenant = UUID.randomUUID(), branch = UUID.randomUUID();
     private final UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(UUID.randomUUID(),null);
     private InviteStaffRequest req(String role) {
@@ -34,12 +36,24 @@ class StaffAdministrationServiceImplTest {
         verify(dao, never()).createUser(any(),any(),any(),any(),any());
     }
     @Test void createsWaiterWithBranchScopeAndLowercaseEmail() {
+        when(subscriptions.hasFreeStaffSeat(tenant)).thenReturn(true);
         when(encoder.encode(anyString())).thenReturn("hash");
         var created = service.invite(tenant,req("waiter"),auth);
         assertEquals("WAITER",created.roleKey());
         verify(dao).createUser(eq(created.userId()),eq("Test Staff"),eq("test@example.com"),isNull(),eq("hash"));
         verify(dao).createBranchUser(any(),eq(tenant),eq(branch),eq(created.tenantUserId()));
         verify(dao).grantPermissions(any(),argThat(perms -> perms.contains("orders:manage")));
+    }
+    @Test void rejectsInvitationAndReactivationWhenPlanHasNoFreeSeat() {
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> service.invite(tenant,req("WAITER"),auth)).getStatusCode());
+        verify(dao,never()).createUser(any(),any(),any(),any(),any());
+        UUID user=UUID.randomUUID(), membership=UUID.randomUUID();
+        when(access.hasTenantWidePermission(auth,tenant,"staff:manage")).thenReturn(true);
+        when(dao.lockEditableMembership(tenant,branch,user)).thenReturn(Optional.of(membership));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> service.update(tenant,user,new UpdateStaffRequest(branch,"Staff",null,"WAITER","ACTIVE"),auth)).getStatusCode());
+        verify(dao,never()).updateStaff(any(),any(),any(),any(),any(),any(),any(),any());
     }
     @Test void checksAccessBeforeListingStaff() {
         service.list(tenant,branch,auth);

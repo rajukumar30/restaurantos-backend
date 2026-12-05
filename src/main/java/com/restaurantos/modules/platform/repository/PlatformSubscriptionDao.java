@@ -62,6 +62,34 @@ public class PlatformSubscriptionDao {
     public void lockTenant(UUID tenantId) {
         jdbc.queryForObject("SELECT id FROM tenants WHERE id = ? FOR UPDATE", UUID.class, tenantId);
     }
+    public boolean hasFreeStaffSeat(UUID tenantId) {
+        return !Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (
+                SELECT 1 FROM platform_restaurant_subscriptions s
+                JOIN platform_subscription_plans p ON p.id=s.plan_id
+                WHERE s.tenant_id=? AND s.status='ACTIVE' AND p.staff_seat_limit <= (
+                    SELECT count(*) FROM tenant_users tu JOIN app_users u ON u.id=tu.user_id
+                    WHERE tu.tenant_id=s.tenant_id AND tu.status='ACTIVE' AND u.status='ACTIVE'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id AND r.tenant_id=ur.tenant_id
+                        WHERE ur.tenant_user_id=tu.id AND ur.tenant_id=tu.tenant_id
+                        AND r.role_key IN ('OWNER','RESTAURANT_OWNER')
+                    )
+                )
+            )
+            """, Boolean.class, tenantId));
+    }
+    public boolean hasFreeBranch(UUID tenantId) {
+        return !Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (
+                SELECT 1 FROM platform_restaurant_subscriptions s
+                JOIN platform_subscription_plans p ON p.id=s.plan_id
+                WHERE s.tenant_id=? AND s.status='ACTIVE' AND p.branch_limit <= (
+                    SELECT count(*) FROM branches b WHERE b.tenant_id=s.tenant_id AND b.status='ACTIVE'
+                )
+            )
+            """, Boolean.class, tenantId));
+    }
     public boolean hasActiveSubscription(UUID tenantId) {
         Integer count = jdbc.queryForObject(
             "SELECT COUNT(*) FROM platform_restaurant_subscriptions WHERE tenant_id=? AND status='ACTIVE'",

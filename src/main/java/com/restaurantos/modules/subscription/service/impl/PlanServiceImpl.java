@@ -21,7 +21,11 @@ public class PlanServiceImpl implements PlanService {
   String description=request.description()==null?"":request.description().strip();
   if(name.isBlank()||name.length()>100||description.length()>500||request.monthlyPricePaise()==null||request.annualPricePaise()==null||request.monthlyPricePaise()<0||request.annualPricePaise()<0)
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid plan details or pricing");
-  return new PlanRequest(name,description,request.monthlyPricePaise(),request.annualPricePaise());
+  if ((request.staffSeatLimit()!=null && request.staffSeatLimit()<0)
+      || (request.branchLimit()!=null && request.branchLimit()<1))
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Staff limit must be zero or more and branch limit must be at least one.");
+  return new PlanRequest(name,description,request.monthlyPricePaise(),request.annualPricePaise(),
+      request.staffSeatLimit(),request.branchLimit());
  }
  private SubscriptionPlan find(UUID id){
   SubscriptionPlan plan=dao.findById(id);
@@ -31,7 +35,7 @@ public class PlanServiceImpl implements PlanService {
  @Transactional
  public SubscriptionPlan create(PlanRequest raw){
   PlanRequest r=validate(raw);
-  try{return find(dao.insert(r.name(),r.description(),r.monthlyPricePaise(),r.annualPricePaise()));}
+  try{return find(dao.insert(r.name(),r.description(),r.monthlyPricePaise(),r.annualPricePaise(),r.staffSeatLimit(),r.branchLimit()));}
   catch(DuplicateKeyException ex){throw new ResponseStatusException(HttpStatus.CONFLICT,"A plan with this name already exists");}
  }
  @Transactional
@@ -42,8 +46,8 @@ public class PlanServiceImpl implements PlanService {
    if("ARCHIVED".equals(current.status()) && dao.hasSubscriptions(id))
     throw new ResponseStatusException(HttpStatus.CONFLICT,"This plan has subscription history. Create a new draft to change its pricing.");
    int updated="ARCHIVED".equals(current.status())
-    ?dao.updateArchivedUnused(id,r.name(),r.description(),r.monthlyPricePaise(),r.annualPricePaise())
-    :dao.updateDraft(id,r.name(),r.description(),r.monthlyPricePaise(),r.annualPricePaise());
+    ?dao.updateArchivedUnused(id,r.name(),r.description(),r.monthlyPricePaise(),r.annualPricePaise(),r.staffSeatLimit(),r.branchLimit())
+    :dao.updateDraft(id,r.name(),r.description(),r.monthlyPricePaise(),r.annualPricePaise(),r.staffSeatLimit(),r.branchLimit());
    if(updated==0)
     throw new ResponseStatusException(HttpStatus.CONFLICT,"Only draft plans or archived plans without subscriptions can be edited");
    return find(id);
@@ -63,7 +67,7 @@ public class PlanServiceImpl implements PlanService {
   String base=source.name();
   String name=base.substring(0,Math.min(base.length(),100-suffix.length()))+suffix;
   try{
-   UUID copy=dao.insert(name,source.description(),source.monthlyPricePaise(),source.annualPricePaise());
+   UUID copy=dao.insert(name,source.description(),source.monthlyPricePaise(),source.annualPricePaise(),source.staffSeatLimit(),source.branchLimit());
    dao.copyFeatures(id,copy);
    return find(copy);
   }catch(DuplicateKeyException ex){throw new ResponseStatusException(HttpStatus.CONFLICT,"Unable to generate unique plan revision");}
