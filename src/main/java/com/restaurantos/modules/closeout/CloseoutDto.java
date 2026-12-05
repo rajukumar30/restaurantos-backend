@@ -38,6 +38,11 @@ public final class CloseoutDto {
                          long pendingRefunds, long unmatchedCaptures) {}
     public record Observation(long electronicPaise, long cashPaise, long electronicRefundsPaise,
                               long cashRefundsPaise, String reference, Instant recordedAt) {}
+    public record UnconfirmedCheckout(UUID checkoutId, String gatewayOrderId, long amountPaise, Instant submittedAt) {}
+    public record UnmatchedCapture(String gatewayPaymentId, String gatewayOrderId, long amountPaise,
+                                   String currency, Instant observedAt, boolean possibleDuplicate) {}
     public record Report(Totals totals, Observation observation, List<Payment> payments, List<Refund> refunds,
-                         boolean morePayments, boolean moreRefunds) {}
+                         boolean morePayments, boolean moreRefunds,
+                         List<UnconfirmedCheckout> unconfirmedCheckouts, boolean moreUnconfirmedCheckouts,
+                         List<UnmatchedCapture> unmatchedCaptures) {}
 }

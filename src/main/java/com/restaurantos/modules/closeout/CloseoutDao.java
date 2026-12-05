@@ -26,7 +26,8 @@ class CloseoutDao {
                 AND p.currency='INR' AND p.amount>0 AND p.confirmed_at IS NOT NULL
             """;
     private static final String PICKUP = """
-            SELECT 'PICKUP' AS source,p.id,'P-'||p.pickup_number AS order_reference,
+            SELECT 'PICKUP' AS source,p.id,'P'||lpad(p.pickup_number::text,
+                greatest(3,length(p.pickup_number::text)),'0') AS order_reference,
                 p.gateway_payment_id AS payment_reference,'ELECTRONIC' AS channel,p.amount_paise AS amount,
                 p.paid_at AS confirmed_at,NULL::uuid AS visit_id
             FROM pickup_orders p WHERE p.tenant_id=:tenant AND p.branch_id=:branch
@@ -171,9 +172,41 @@ class CloseoutDao {
     Report report(UUID tenant, UUID branch, Instant from, Instant to, int paymentPage, int refundPage) {
         var payments = payments(tenant, branch, from, to, paymentPage);
         var refunds = refunds(tenant, branch, from, to, refundPage);
+        var unconfirmed = unconfirmedCheckouts(tenant, branch, from, to);
         return new Report(totals(tenant, branch, from, to), observation(tenant, branch, from, to),
                 payments.stream().limit(PAGE_SIZE).toList(), refunds.stream().limit(PAGE_SIZE).toList(),
-                payments.size()>PAGE_SIZE, refunds.size()>PAGE_SIZE);
+                payments.size()>PAGE_SIZE, refunds.size()>PAGE_SIZE,
+                unconfirmed.stream().limit(PAGE_SIZE).toList(), unconfirmed.size()>PAGE_SIZE,
+                unmatchedCaptures(tenant, branch, from, to));
+    }
+
+    private List<UnconfirmedCheckout> unconfirmedCheckouts(UUID tenant, UUID branch, Instant from, Instant to) {
+        return jdbc.query("""
+                SELECT p.id,a.gateway_order_id,a.amount_paise,a.submitted_at
+                FROM pickup_orders p JOIN pickup_payment_attempts a ON a.order_id=p.id
+                WHERE p.tenant_id=:tenant AND p.branch_id=:branch AND p.paid_at IS NULL
+                    AND a.submitted_at>=:from AND a.submitted_at<:to
+                ORDER BY a.submitted_at DESC,p.id LIMIT :limit
+                """, page(shift(tenant, branch, from, to), 0), (r, row) -> new UnconfirmedCheckout(
+                r.getObject("id",UUID.class),r.getString("gateway_order_id"),
+                r.getLong("amount_paise"),time(r,"submitted_at")));
+    }
+
+    private List<UnmatchedCapture> unmatchedCaptures(UUID tenant, UUID branch, Instant from, Instant to) {
+        return jdbc.query("""
+                SELECT c.gateway_payment_id,c.gateway_order_id,c.amount_paise,c.currency,c.observed_at,
+                    COALESCE(p.paid_at IS NOT NULL AND p.gateway_payment_id<>c.gateway_payment_id
+                        AND p.amount_paise=c.amount_paise AND p.currency=c.currency,FALSE) AS possible_duplicate
+                FROM pickup_capture_checks c JOIN branches b ON b.id=c.branch_id
+                LEFT JOIN pickup_orders p ON p.gateway_order_id=c.gateway_order_id
+                    AND p.branch_id=c.branch_id AND p.tenant_id=b.tenant_id
+                WHERE b.tenant_id=:tenant AND c.branch_id=:branch AND NOT c.matched
+                    AND c.observed_at>=:from AND c.observed_at<:to
+                ORDER BY c.observed_at DESC,c.gateway_payment_id LIMIT :limit
+                """, shift(tenant, branch, from, to).addValue("limit", PAGE_SIZE), (r, row) ->
+                new UnmatchedCapture(r.getString("gateway_payment_id"),r.getString("gateway_order_id"),
+                        r.getLong("amount_paise"),r.getString("currency"),time(r,"observed_at"),
+                        r.getBoolean("possible_duplicate")));
     }
 
     private static final RowMapper<Refund> refundRow = (r, row) -> new Refund(r.getObject("id",UUID.class),
