@@ -15,7 +15,7 @@ class PickupInputValidationTest {
     @Test
     void rejectsInvalidContactAndNestedQuantityBeforeCheckout() throws Exception {
         PickupService service = mock(PickupService.class);
-        var mvc = MockMvcBuilders.standaloneSetup(new PickupController(service, new PickupRequestLimiter())).build();
+        var mvc = MockMvcBuilders.standaloneSetup(new PickupController(service, new PickupRequestLimiter(), null)).build();
         String checkout = "/api/v1/public/pickup/" + UUID.randomUUID() + "/checkout";
         String request = """
             {"items":[{"itemId":"%s","quantity":%s}],"guestName":"%s","guestPhone":"%s"}

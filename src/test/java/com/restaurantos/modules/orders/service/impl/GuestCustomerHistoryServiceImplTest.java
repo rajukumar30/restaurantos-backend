@@ -9,21 +9,22 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class GuestCustomerHistoryServiceImplTest {
  private final GuestCustomerHistoryDao dao=mock(GuestCustomerHistoryDao.class);
+ private final GuestSmsVerification sms=mock(GuestSmsVerification.class);
  private final MockEnvironment local=new MockEnvironment().withProperty("spring.profiles.active","local");
  @Test void demoOtpDisabledDoesNotWrite(){
-  GuestCustomerHistoryServiceImpl service=new GuestCustomerHistoryServiceImpl(dao,false,local);
+  GuestCustomerHistoryServiceImpl service=new GuestCustomerHistoryServiceImpl(dao,false,local,sms,"");
   assertThrows(ResponseStatusException.class,()->service.request("qr",new PhoneRequest("+919876543210")));
   verifyNoInteractions(dao);
  }
  @Test void invalidQrDoesNotCreateChallenge(){
-  GuestCustomerHistoryServiceImpl service=new GuestCustomerHistoryServiceImpl(dao,true,local);
+  GuestCustomerHistoryServiceImpl service=new GuestCustomerHistoryServiceImpl(dao,true,local,sms,"");
   assertThrows(ResponseStatusException.class,()->service.request("bad",new PhoneRequest("+919876543210")));
-  verify(dao,never()).createChallenge(any(),any(),any());
+  verify(dao,never()).createChallenge(any(),any(),any(),any());
  }
  @Test void rejectsInvalidSessionBeforeLookup(){
   UUID tenant=UUID.randomUUID();
   when(dao.tenant("qr")).thenReturn(List.of(tenant));
-  GuestCustomerHistoryServiceImpl service=new GuestCustomerHistoryServiceImpl(dao,true,local);
+  GuestCustomerHistoryServiceImpl service=new GuestCustomerHistoryServiceImpl(dao,true,local,sms,"");
   assertThrows(ResponseStatusException.class,()->service.orders("qr","Bearer invalid"));
   verify(dao,never()).orders(any(),any());
  }
@@ -31,14 +32,14 @@ class GuestCustomerHistoryServiceImplTest {
   UUID tenant=UUID.randomUUID();
   when(dao.tenant("qr")).thenReturn(List.of(tenant));
   when(dao.recentChallenges(tenant,"+919876543210")).thenReturn(3);
-  GuestCustomerHistoryServiceImpl service=new GuestCustomerHistoryServiceImpl(dao,true,local);
+  GuestCustomerHistoryServiceImpl service=new GuestCustomerHistoryServiceImpl(dao,true,local,sms,"");
   assertThrows(ResponseStatusException.class,()->service.request("qr",new PhoneRequest("+919876543210")));
-  verify(dao,never()).createChallenge(any(),any(),any());
+  verify(dao,never()).createChallenge(any(),any(),any(),any());
  }
  @Test void defaultAndReleaseProfilesRejectDemoEvenIfFlagIsEnabled(){
   for(String profiles:List.of("", "production", "local,staging", "local,prod")){
    var env=new MockEnvironment().withProperty("spring.profiles.active",profiles);
-   var service=new GuestCustomerHistoryServiceImpl(dao,true,env);
+   var service=new GuestCustomerHistoryServiceImpl(dao,true,env,sms,"");
    assertEquals(503,assertThrows(ResponseStatusException.class,
     ()->service.request("qr",new PhoneRequest("+919876543210"))).getStatusCode().value());
    assertEquals(503,assertThrows(ResponseStatusException.class,

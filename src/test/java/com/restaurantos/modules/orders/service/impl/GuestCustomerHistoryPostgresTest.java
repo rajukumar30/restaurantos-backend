@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.server.ResponseStatusException;
@@ -22,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(properties = {
     "restaurantos.bootstrap.admin-email=",
@@ -29,13 +31,15 @@ import static org.junit.jupiter.api.Assertions.*;
     "restaurantos.billing.invoice-cron=-",
     "restaurantos.billing.reminder-cron=-",
     "restaurantos.billing.email-enabled=false",
-    "restaurantos.customer-auth.demo-otp-enabled=true"
+    "restaurantos.customer-auth.demo-otp-enabled=true",
+    "restaurantos.customer-auth.lookup-key="+ "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 })
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(named = "ORVILO_TEST_DATABASE", matches = "jdbc:postgresql://(localhost|127[.]0[.]0[.]1):[0-9]+/isolated")
 class GuestCustomerHistoryPostgresTest {
     @Autowired private GuestCustomerHistoryService service;
     @Autowired private JdbcTemplate jdbc;
+    @MockitoBean private GuestSmsVerification sms;
 
     @DynamicPropertySource
     static void isolatedDatabase(DynamicPropertyRegistry registry) {
@@ -95,6 +99,82 @@ class GuestCustomerHistoryPostgresTest {
             assertEquals(3, statuses.stream().filter(status -> status == 200).count());
             assertEquals(2, statuses.stream().filter(status -> status == 429).count());
         }
+    }
+
+    @Test
+    void providerApprovedSessionsRecoverTheSameOrderOnTwoDevicesAndRevokeIndependently() {
+        String qr = table();
+        String anotherTenant = table();
+        String phone = "+919876543210", code = "654321", sid = "VE" + "1".repeat(32);
+        UUID table = jdbc.queryForObject("SELECT id FROM restaurant_tables WHERE qr_token=?", UUID.class, qr);
+        UUID order = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO restaurant_orders(id,tenant_id,branch_id,table_id,order_number,customer_phone,total_amount)
+                SELECT ?,tenant_id,branch_id,id,'HISTORY-01',?,75.00 FROM restaurant_tables WHERE id=?
+                """, order, phone, table);
+        when(sms.configured()).thenReturn(true);
+        when(sms.start(phone)).thenReturn(sid);
+        assertEquals(401,rejected(() -> service.orders(qr,null)));
+        var request = service.request(qr,new PhoneRequest(phone));
+        assertNull(request.demoCode());
+        assertEquals(401,rejected(() -> service.verify(qr,new VerifyRequest(request.challengeId(),code))));
+        when(sms.approved(sid,phone,code)).thenReturn(true);
+        var first = service.verify(qr,new VerifyRequest(request.challengeId(),code));
+        var second = service.verify(qr,new VerifyRequest(service.request(qr,new PhoneRequest(phone)).challengeId(),code));
+        assertNotEquals(first.accessToken(),second.accessToken());
+        String firstAuth = "Bearer " + first.accessToken(), secondAuth = "Bearer " + second.accessToken();
+        assertEquals(order,service.orders(qr,firstAuth).getFirst().orderId());
+        assertEquals(order,service.orders(qr,secondAuth).getFirst().orderId());
+        assertEquals(401,rejected(() -> service.orders(anotherTenant,firstAuth)));
+        service.revoke(qr,firstAuth);
+        assertEquals(401,rejected(() -> service.orders(qr,firstAuth)));
+        assertEquals(order,service.orders(qr,secondAuth).getFirst().orderId());
+    }
+
+    @Test
+    void pickupHistoryOnlyIncludesPaidOrdersLinkedToTheVerifiedAccount() {
+        UUID tenant = UUID.randomUUID(), branch = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO tenants(id,name,slug,subdomain,service_type)
+                VALUES(?,'Pickup history',?,?,'SELF_SERVICE_DINE_IN')
+                """,tenant,tenant.toString(),tenant.toString());
+        jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Test','PH')",branch,tenant);
+        String route = "pickup:" + branch;
+        String phone = "+919876543210", code = "654321", sid = "VE" + "2".repeat(32);
+        when(sms.configured()).thenReturn(true);
+        when(sms.start(phone)).thenReturn(sid);
+        when(sms.approved(sid,phone,code)).thenReturn(true);
+        String auth = "Bearer " + service.verify(route,new VerifyRequest(
+                service.request(route,new PhoneRequest(phone)).challengeId(),code)).accessToken();
+        assertNull(service.accountForPickup(branch,phone,null));
+        assertNull(service.accountForPickup(branch,"+919876543219",auth));
+        UUID account = service.accountForPickup(branch,phone,auth);
+        assertNotNull(account);
+        UUID linked = pickupOrder(tenant,branch,account), unlinked = pickupOrder(tenant,branch,null);
+        assertTrue(service.orders(route,auth).isEmpty());
+        for (UUID id : new UUID[]{linked,unlinked}) {
+            jdbc.update("""
+                    UPDATE pickup_orders SET pickup_number=nextval('pickup_number_seq'),paid_at=now(),gateway_payment_id=?
+                    WHERE id=?
+                    ""","fixture-" + id,id);
+        }
+        String nextDevice = "Bearer " + service.verify(route,new VerifyRequest(
+                service.request(route,new PhoneRequest(phone)).challengeId(),code)).accessToken();
+        assertEquals(java.util.List.of(linked),service.orders(route,nextDevice).stream().map(order -> order.orderId()).toList());
+    }
+
+    private UUID pickupOrder(UUID tenant,UUID branch,UUID account) {
+        UUID order = UUID.randomUUID();
+        String hash = order.toString().replace("-","").repeat(2);
+        jdbc.update("""
+                INSERT INTO pickup_orders(id,tenant_id,branch_id,guest_token_hash,cart_hash,merchant_key_id,amount_paise,history_account_id)
+                VALUES(?,?,?,?,?,'fixture',7500,?)
+                """,order,tenant,branch,hash,hash,account);
+        jdbc.update("""
+                INSERT INTO pickup_items(order_id,menu_item_id,name,quantity,unit_price_paise,prep_minutes)
+                VALUES(?,?,'Tea',1,7500,2)
+                """,order,UUID.randomUUID());
+        return order;
     }
 
     private String table() {

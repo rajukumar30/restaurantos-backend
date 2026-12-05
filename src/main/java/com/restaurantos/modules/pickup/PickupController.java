@@ -1,6 +1,7 @@
 package com.restaurantos.modules.pickup;
 
 import com.restaurantos.common.api.ApiResponse;
+import com.restaurantos.modules.orders.service.GuestCustomerHistoryService;
 import com.restaurantos.modules.pickup.PickupDto.*;
 import com.restaurantos.modules.tables.dto.PublicRestaurantDto.RestaurantMenu;
 import jakarta.servlet.http.HttpServletRequest;
@@ -12,15 +13,18 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/v1")
 public class PickupController {
     private final PickupService service;
     private final PickupRequestLimiter limit;
-    PickupController(PickupService service, PickupRequestLimiter limit) {
+    private final GuestCustomerHistoryService history;
+    PickupController(PickupService service, PickupRequestLimiter limit, GuestCustomerHistoryService history) {
         this.service = service;
         this.limit = limit;
+        this.history = history;
     }
 
     @GetMapping("/public/pickup/{branch}/menu")
@@ -30,9 +34,14 @@ public class PickupController {
 
     @PostMapping("/public/pickup/{branch}/checkout")
     ApiResponse<Checkout> checkout(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
-                                   @Valid @RequestBody CheckoutRequest request, HttpServletRequest http) {
+                                   @Valid @RequestBody CheckoutRequest request, HttpServletRequest http,
+                                   @RequestHeader(value="Authorization",required=false) String authorization) {
         limit.check(http.getRemoteAddr());
-        return ApiResponse.success("Pickup checkout", service.checkout(branch, token, request));
+        UUID account = authorization == null ? null : history.accountForPickup(branch, request.guestPhone(), authorization);
+        if (authorization != null && account == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Verify the checkout phone number again.");
+        }
+        return ApiResponse.success("Pickup checkout", service.checkout(branch, token, request, account));
     }
 
     @PostMapping("/public/pickup/{branch}/verify")

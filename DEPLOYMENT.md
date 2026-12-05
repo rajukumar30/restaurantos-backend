@@ -207,3 +207,9 @@ Change one cart price and mark another dish sold out before confirming a fresh o
 2. Confirm a test payment and open the order details from **Orders**. Record the pickup number, item amounts and paid total.
 3. Reload the details page in the same browser. Interrupt the network after the details load and reconnect. Check that the page resumes updates and shows the same number and receipt.
 4. Mark one item ready and collected while another is preparing. After both are collected, reload and check the final status and receipt total.
+
+### Verified guest order history
+
+Set `GUEST_TWILIO_VERIFY_SERVICE_SID`, `GUEST_TWILIO_API_KEY`, `GUEST_TWILIO_API_SECRET` and `GUEST_HISTORY_LOOKUP_KEY` on the backend before enabling guest history on a shared environment. Use a Verify service with SMS enabled, an API key approved for that service and a six-digit code. Generate the lookup key as 32 bytes of cryptographically random data encoded in Base64. Keep the same lookup key across deployments and instances. A key replacement requires a history data migration. The API returns history only after verification. The local demo flag is for local fixtures.
+
+Place an order without signing in and confirm that saved contact details grant no history access. Then verify the phone on two devices and compare table-service history. For self-service, verify at the branch before starting a new checkout with the same phone, confirm a sandbox payment and check that the order appears on the second device. Older pickup orders without a verified account link remain accessible on their original browser. Sign out on one device and check that the other device remains signed in. Repeat verification when the seven-day session expires.

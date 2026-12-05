@@ -61,6 +61,10 @@ public class PickupService {
     }
 
     public Checkout checkout(UUID branch, String token, CheckoutRequest request) {
+        return checkout(branch, token, request, null);
+    }
+
+    Checkout checkout(UUID branch, String token, CheckoutRequest request, UUID historyAccount) {
         String tokenHash = tokenHash(token);
         Set<UUID> unique = new HashSet<>();
         if (!request.items().stream().allMatch(item -> unique.add(item.itemId()))) {
@@ -70,7 +74,7 @@ public class PickupService {
                 .map(choice -> choice.itemId() + ":" + choice.quantity()).collect(Collectors.joining(",")));
         var merchant = gateway.merchant(branch);
         var quote = Objects.requireNonNull(checkoutTransaction.execute(status ->
-                prepareQuote(branch, tokenHash, cartHash, merchant, request)));
+                prepareQuote(branch, tokenHash, cartHash, merchant, request, historyAccount)));
         if (quote.paid()) return new Checkout(null, null, quote.amount(), true);
         if (quote.gatewayOrder() != null) {
             return new Checkout(merchant.keyId(), quote.gatewayOrder(), quote.amount(), false);
@@ -91,7 +95,7 @@ public class PickupService {
     }
 
     private PickupDao.CheckoutRow prepareQuote(UUID branch, String tokenHash, String cartHash,
-                                               PickupGateway.Merchant merchant, CheckoutRequest request) {
+                                               PickupGateway.Merchant merchant, CheckoutRequest request, UUID historyAccount) {
         var existing = dao.checkout(tokenHash, true);
         if (existing != null) return reuseQuote(existing, branch, cartHash, merchant, request);
         var contact = requireContact(request);
@@ -112,7 +116,7 @@ public class PickupService {
             throw error(HttpStatus.BAD_REQUEST, "The pickup order total must be at least ₹1.");
         }
         UUID id = UUID.randomUUID();
-        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount, contact, orderNotes(request))) {
+        if (!dao.insert(id, settings.tenantId(), branch, tokenHash, cartHash, merchant.keyId(), amount, contact, orderNotes(request), historyAccount)) {
             return reuseQuote(dao.checkout(tokenHash, true), branch, cartHash, merchant, request);
         }
         lines.forEach(line -> dao.insertItem(id, line.item().id(), line.item().name(),

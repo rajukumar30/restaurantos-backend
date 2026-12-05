@@ -50,13 +50,18 @@ class PickupDao {
     }
 
     boolean insert(UUID id, UUID tenant, UUID branch, String tokenHash, String cartHash, String key, long amount, Contact contact, String notes) {
+        return insert(id,tenant,branch,tokenHash,cartHash,key,amount,contact,notes,null);
+    }
+
+    boolean insert(UUID id, UUID tenant, UUID branch, String tokenHash, String cartHash, String key, long amount,
+                   Contact contact, String notes, UUID historyAccount) {
         String stored = encryption.writesEncrypted() ? encryption.encrypt(tenant, branch, id, contact) : null;
         return jdbc.update("""
                 INSERT INTO pickup_orders(id, tenant_id, branch_id, guest_token_hash, cart_hash, merchant_key_id,
-                    amount_paise, guest_name, guest_phone, guest_contact_ciphertext, notes)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (guest_token_hash) DO NOTHING
+                    amount_paise, guest_name, guest_phone, guest_contact_ciphertext, notes, history_account_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (guest_token_hash) DO NOTHING
                 """, id, tenant, branch, tokenHash, cartHash, key, amount,
-                stored == null ? contact.name() : null, stored == null ? contact.phone() : null, stored, notes) == 1;
+                stored == null ? contact.name() : null, stored == null ? contact.phone() : null, stored, notes, historyAccount) == 1;
     }
 
     void updateGuestDetails(UUID tenant, UUID branch, UUID order, Contact contact, String notes) {

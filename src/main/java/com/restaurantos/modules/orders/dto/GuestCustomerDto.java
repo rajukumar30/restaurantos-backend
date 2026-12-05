@@ -12,5 +12,5 @@ public final class GuestCustomerDto {
  public record OtpRequested(UUID challengeId,int expiresInSeconds,String demoCode){}
  public record VerifiedSession(String accessToken,String phone,Instant expiresAt){}
  public record CustomerOrder(UUID orderId,String orderNumber,String status,BigDecimal totalAmount,
-  Instant createdAt,String tableName,String customerName){}
+  Instant createdAt,String tableName){}
 }

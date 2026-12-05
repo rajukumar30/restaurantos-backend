@@ -39,6 +39,10 @@ logging:
 restaurantos:
   customer-auth:
     demo-otp-enabled: ${GUEST_DEMO_OTP_ENABLED:false}
+    twilio-service-sid: ${GUEST_TWILIO_VERIFY_SERVICE_SID:}
+    twilio-api-key: ${GUEST_TWILIO_API_KEY:}
+    twilio-api-secret: ${GUEST_TWILIO_API_SECRET:}
+    lookup-key: ${GUEST_HISTORY_LOOKUP_KEY:}
   security:
     jwt-secret: ${JWT_SECRET:local-development-secret-change-this-to-a-long-random-secret-at-least-32-bytes}
     jwt-expiration-minutes: ${JWT_EXPIRATION_MINUTES:60}

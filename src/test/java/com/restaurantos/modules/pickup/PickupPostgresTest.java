@@ -142,7 +142,7 @@ class PickupPostgresTest {
         assertEquals(404, assertThrows(ResponseStatusException.class,
                 () -> service.menu(UUID.randomUUID())).getStatusCode().value());
         String menuPath = "/api/v1/public/pickup/" + branch + "/menu";
-        var mvc = MockMvcBuilders.standaloneSetup(new PickupController(service, new PickupRequestLimiter())).build();
+        var mvc = MockMvcBuilders.standaloneSetup(new PickupController(service, new PickupRequestLimiter(), null)).build();
         mvc.perform(get(menuPath)).andExpect(status().isOk()).andExpect(jsonPath("$.data.branchId").value(branch.toString()));
         jdbc.update("UPDATE tenants SET service_type='TABLE_SERVICE' WHERE id=?", tenant);
         mvc.perform(get(menuPath)).andExpect(status().isNotFound());
