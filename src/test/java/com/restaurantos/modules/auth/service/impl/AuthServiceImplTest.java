@@ -1,5 +1,7 @@
 package com.restaurantos.modules.auth.service.impl;
 import com.restaurantos.modules.auth.JwtService;
+import com.restaurantos.modules.auth.PlatformAdminMfa;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.modules.platform.TenantFeatureAccess;
 import com.restaurantos.modules.auth.dto.TenantMembership;
 import com.restaurantos.modules.auth.dto.LoginRequest;
@@ -29,6 +31,23 @@ class AuthServiceImplTest {
   when(encoder.matches("bad","hash")).thenReturn(false);
   assertThrows(ResponseStatusException.class,()->service.login(new LoginRequest("a@example.com","bad",null)));
   verifyNoInteractions(jwt);
+ }
+ @Test void temporaryMfaSettingStillRequiresThePlatformAdminPassword(){
+  UUID userId=UUID.randomUUID();
+  String email="admin@example.invalid";
+  var paused=new PlatformAdminMfa(null,new ObjectMapper(),"",false);
+  var tokens=new JwtService("synthetic-orvilo-ci-key-only-for-isolated-database",60,"orvilo","orvilo-workspace");
+  var login=new AuthServiceImpl(dao,encoder,tokens,features,paused);
+  when(dao.findByEmail(email)).thenReturn(List.of(new AuthUser(userId,"Admin",email,"hash","ACTIVE")));
+  when(dao.isPlatformAdmin(userId)).thenReturn(true);
+  when(encoder.matches("valid-password","hash")).thenReturn(true);
+  assertThrows(ResponseStatusException.class,()->login.login(new LoginRequest(email,"wrong-password",null)));
+  var response=login.login(new LoginRequest(email,"valid-password",null));
+  var claims=tokens.parse(response.accessToken());
+  assertTrue(response.authorities().contains("PLATFORM_ADMIN"));
+  assertTrue(paused.authorizes(userId,claims.get("platformMfa",String.class)));
+  assertFalse(new PlatformAdminMfa(null,new ObjectMapper(),"",true)
+      .authorizes(userId,claims.get("platformMfa",String.class)));
  }
  @Test void noActiveRoleRejected(){
   AuthUser user=new AuthUser(UUID.randomUUID(),"A","a@example.com","hash","ACTIVE");

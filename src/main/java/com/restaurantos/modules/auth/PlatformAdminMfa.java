@@ -29,12 +29,14 @@ public class PlatformAdminMfa {
     private static final int WINDOW_SECONDS = 300;
     private static final int STEP_SECONDS = 30;
     private final JdbcTemplate jdbc;
+    private static final String TEMPORARY_ENROLLMENT = "mfa-temporarily-disabled";
     private final Map<UUID, Enrollment> enrollments;
+    private final boolean required;
 
     private record Enrollment(byte[] secret, String id) {}
     private record State(long lastStep, Instant windowStartedAt, int attempts) {}
 
-    public enum Status { VERIFIED, CODE_REQUIRED, INVALID_CODE, RATE_LIMITED, NOT_ENROLLED }
+    public enum Status { VERIFIED, TEMPORARILY_DISABLED, CODE_REQUIRED, INVALID_CODE, RATE_LIMITED, NOT_ENROLLED }
 
     public record Result(Status status, String enrollmentId) {
         private Result(Status status) {
@@ -43,8 +45,10 @@ public class PlatformAdminMfa {
     }
 
     public PlatformAdminMfa(JdbcTemplate jdbc, ObjectMapper json,
-                            @Value("${restaurantos.security.platform-mfa-seeds:}") String configuration) {
+                            @Value("${restaurantos.security.platform-mfa-seeds:}") String configuration,
+                            @Value("${restaurantos.security.platform-mfa-required:true}") boolean required) {
         this.jdbc = jdbc;
+        this.required = required;
         var configured = new HashMap<UUID, Enrollment>();
         if (!configuration.isBlank()) {
             try {
@@ -66,6 +70,7 @@ public class PlatformAdminMfa {
     }
 
     public boolean authorizes(UUID userId, String enrollmentId) {
+        if (TEMPORARY_ENROLLMENT.equals(enrollmentId)) return !required;
         var enrollment = enrollments.get(userId);
         return enrollment != null && enrollment.id().equals(enrollmentId);
     }
@@ -73,6 +78,7 @@ public class PlatformAdminMfa {
     // Commit rejected attempts independently of the read-only login transaction.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Result verify(UUID userId, String code) {
+        if (!required) return new Result(Status.TEMPORARILY_DISABLED, TEMPORARY_ENROLLMENT);
         var enrollment = enrollments.get(userId);
         if (enrollment == null) return new Result(Status.NOT_ENROLLED);
         if (code == null) return new Result(Status.CODE_REQUIRED);

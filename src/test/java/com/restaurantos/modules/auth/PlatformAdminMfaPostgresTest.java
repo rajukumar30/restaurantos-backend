@@ -88,7 +88,7 @@ class PlatformAdminMfaPostgresTest {
             audit(token).andExpect(status().isOk());
             String enrollment = jwt.parse(token).get("platformMfa", String.class);
             assertTrue(mfa.authorizes(ADMIN, enrollment));
-            var recovered = new PlatformAdminMfa(jdbc, json, "{\"" + ADMIN + "\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567\"}");
+            var recovered = new PlatformAdminMfa(jdbc, json, "{\"" + ADMIN + "\":\"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567\"}", true);
             assertFalse(recovered.authorizes(ADMIN, enrollment));
 
             for (int i = 0; i < 4; i++) {

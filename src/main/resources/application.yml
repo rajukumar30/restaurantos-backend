@@ -49,6 +49,7 @@ restaurantos:
     jwt-issuer: ${JWT_ISSUER:orvilo}
     jwt-audience: ${JWT_AUDIENCE:orvilo-workspace}
     platform-mfa-seeds: ${PLATFORM_ADMIN_MFA_SEEDS:}
+    platform-mfa-required: ${PLATFORM_ADMIN_MFA_REQUIRED:true}
   bootstrap:
     admin-email: ${PLATFORM_ADMIN_EMAIL:}
     admin-password: ${PLATFORM_ADMIN_PASSWORD:}

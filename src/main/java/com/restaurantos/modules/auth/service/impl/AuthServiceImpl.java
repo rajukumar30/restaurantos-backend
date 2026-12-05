@@ -46,7 +46,7 @@ public class AuthServiceImpl implements AuthService {
   if(dao.isPlatformAdmin(user.id())){
    var result=adminMfa.verify(user.id(),request.authenticatorCode());
    mfaEnrollmentId=switch(result.status()){
-    case VERIFIED -> result.enrollmentId();
+    case VERIFIED, TEMPORARILY_DISABLED -> result.enrollmentId();
     case CODE_REQUIRED -> throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED,"Enter your authenticator code");
     case INVALID_CODE -> throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid or already used authenticator code");
     case RATE_LIMITED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Too many authenticator attempts. Try again in a few minutes.");
