@@ -5,7 +5,9 @@ import java.time.Instant;
 import java.util.*;
 public final class CheckoutDto {
  private CheckoutDto(){}
- public record Merchant(@Size(max=150) String upiId,@Size(max=100) String merchantName){}
+ public record Merchant(@Size(max=150) String upiId,@Size(max=100) String merchantName,Boolean payBeforePreparation){
+  public Merchant(String upiId,String merchantName){this(upiId,merchantName,null);}
+ }
  public record Bill(UUID visitId,UUID tableId,String tableName,String billNumber,String status,Instant openedAt,
  BigDecimal total,BigDecimal paid,BigDecimal due,int orderCount,int unfinished,String upiId,String merchantName,Instant requestedAt,int disputes,long couponRevision,String selectedCoupon){
  public Bill(UUID visitId,UUID tableId,String tableName,String billNumber,String status,Instant openedAt,BigDecimal total,BigDecimal paid,BigDecimal due,int orderCount,int unfinished,String upiId,String merchantName,Instant requestedAt,int disputes){this(visitId,tableId,tableName,billNumber,status,openedAt,total,paid,due,orderCount,unfinished,upiId,merchantName,requestedAt,disputes,0,null);}
@@ -13,7 +15,9 @@ public final class CheckoutDto {
  }
  public record Line(String orderNumber,String itemName,int quantity,BigDecimal lineTotal){}
  public record Discount(String code,BigDecimal subtotal,BigDecimal amount){}
- public record Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount,List<String> requestedCoupons){public Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount){this(bill,items,disputes,discount,List.of());}public Detail(Bill bill,List<Line> items,List<Dispute> disputes){this(bill,items,disputes,null,List.of());}public Detail(Bill bill,List<Line> items){this(bill,items,List.of(),null,List.of());}}
+ public record PendingRound(UUID orderId,String orderNumber,BigDecimal amount){}
+ public record Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount,List<String> requestedCoupons,List<PendingRound> pendingRounds){
+ public Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount,List<String> requestedCoupons){this(bill,items,disputes,discount,requestedCoupons,List.of());}public Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount){this(bill,items,disputes,discount,List.of());}public Detail(Bill bill,List<Line> items,List<Dispute> disputes){this(bill,items,disputes,null,List.of());}public Detail(Bill bill,List<Line> items){this(bill,items,List.of(),null,List.of());}}
  public record CouponRequest(@NotNull UUID branchId,@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code){}
  public record Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum,String eligibility,Integer perCustomerLimit,BigDecimal maxDiscount,int minimumPriorVisits){public Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum){this(id,code,type,value,minimum,"ALL",null,null,1);}}
  public record GuestCouponRequest(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code){}

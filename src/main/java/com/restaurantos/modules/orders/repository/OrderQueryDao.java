@@ -53,10 +53,10 @@ public class OrderQueryDao {
    FROM restaurant_orders o
    JOIN restaurant_tables rt ON rt.tenant_id=o.tenant_id AND rt.id=o.table_id
    LEFT JOIN restaurant_order_items oi ON oi.tenant_id=o.tenant_id AND oi.order_id=o.id
-   WHERE o.tenant_id=? AND o.branch_id=? AND (
+   WHERE o.tenant_id=? AND o.branch_id=? AND o.status<>'AWAITING_PAYMENT' AND (
      o.status IN ('NEW','ACCEPTED','PREPARING','READY')
      OR o.id IN (SELECT recent.id FROM restaurant_orders recent
-       WHERE recent.tenant_id=? AND recent.branch_id=? ORDER BY recent.created_at DESC,recent.id DESC LIMIT 100))
+       WHERE recent.tenant_id=? AND recent.branch_id=? AND recent.status<>'AWAITING_PAYMENT' ORDER BY recent.created_at DESC,recent.id DESC LIMIT 100))
    GROUP BY o.id,o.order_number,o.status,o.total_amount,o.created_at,o.notes,rt.display_name
    ORDER BY o.created_at DESC,o.id DESC
    """,(rs,row)->new OrderSummary(rs.getObject("id",UUID.class),rs.getString("order_number"),
@@ -85,7 +85,10 @@ public class OrderQueryDao {
   return jdbc.query("""
    UPDATE restaurant_orders SET status=?,updated_at=NOW()
    WHERE tenant_id=? AND branch_id=? AND id=? AND status=?
-   """ + OrderStatusGuard.MUTABLE + " RETURNING table_id",(rs,row)->rs.getObject(1,UUID.class),status,tenantId,branchId,orderId,switch(status){case "ACCEPTED"->"NEW";case "PREPARING"->"ACCEPTED";case "READY"->"PREPARING";case "SERVED"->"READY";case "CANCELLED"->"NEW";default->"__INVALID__";}).stream().findFirst();
+   AND (? <> 'CANCELLED' OR NOT EXISTS(
+     SELECT 1 FROM restaurant_order_payments p WHERE p.tenant_id=restaurant_orders.tenant_id
+       AND p.branch_id=restaurant_orders.branch_id AND p.order_id=restaurant_orders.id))
+   """ + OrderStatusGuard.MUTABLE + " RETURNING table_id",(rs,row)->rs.getObject(1,UUID.class),status,tenantId,branchId,orderId,switch(status){case "ACCEPTED"->"NEW";case "PREPARING"->"ACCEPTED";case "READY"->"PREPARING";case "SERVED"->"READY";case "CANCELLED"->"NEW";default->"__INVALID__";},status).stream().findFirst();
  }
  public boolean isServed(UUID tenant,UUID branch,UUID order){
   return Boolean.TRUE.equals(jdbc.queryForObject("""

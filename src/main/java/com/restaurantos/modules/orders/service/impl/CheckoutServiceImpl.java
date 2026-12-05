@@ -35,6 +35,7 @@ public class CheckoutServiceImpl implements CheckoutService{
  public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){UUID actor=start?billingAccess.requireCheckoutOperator(tenant,branch,auth):billingAccess.requireStaff(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)return beginRequested(s,actor,null);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
  private Detail beginRequested(Scope s,UUID actor,UUID session){
   var b=dao.bill(s);if(!"OPEN".equals(b.status())){begin(s);return dao.detail(s);}
+  if(b.paid().signum()>0){begin(s);return dao.detail(s);}
   if(b.couponRevision()>0){
    if(b.selectedCoupon()!=null)return applyCoupon(s,actor,dao.selectedSession(s),b.selectedCoupon());
    begin(s);return dao.detail(s);
@@ -101,8 +102,8 @@ public class CheckoutServiceImpl implements CheckoutService{
  public Detail confirm(UUID tenant,UUID visit,Confirm r,Authentication auth){
   UUID actor=billingAccess.requireCheckoutOperator(tenant,r.branchId(),auth);var s=scope(tenant,r.branchId(),visit);dao.lock(s);
   String method=r.method().trim().toUpperCase(Locale.ROOT),ref=r.reference()==null||r.reference().isBlank()?null:r.reference().trim().toUpperCase(Locale.ROOT);
-  if(!Set.of("CASH","UPI","CARD").contains(method)||("UPI".equals(method)||"CARD".equals(method))&&ref==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Enter a verified transaction reference for UPI or card.");
-  var old=dao.replay(s,r.paymentKey());if(old.isPresent()){var p=old.get();if(!visit.equals(p.get("visit_id"))||!Objects.equals(p.get("provider"),"MANUAL_"+method)||!Objects.equals(p.get("provider_order_id"),ref)||((BigDecimal)p.get("amount")).compareTo(r.amount())!=0)throw conflict("Payment key already used");return dao.detail(s);}
+  validateTender(method,ref);
+  var old=dao.replay(s,r.paymentKey());if(old.isPresent()){var p=old.get();if(p.get("prepaid_order_id")!=null||!visit.equals(p.get("visit_id"))||!Objects.equals(p.get("provider"),"MANUAL_"+method)||!Objects.equals(p.get("provider_order_id"),ref)||((BigDecimal)p.get("amount")).compareTo(r.amount())!=0)throw conflict("Payment key already used");return dao.detail(s);}
   var b=dao.bill(s);if(b.disputes()>0)throw conflict("Resolve disputed orders before confirming payment.");var frozen=dao.frozen(s);
   if(!"PAYMENT_PENDING".equals(b.status())||b.unfinished()!=0||b.due().signum()<=0||frozen==null||frozen.compareTo(b.due())!=0||b.due().compareTo(r.amount())!=0)throw conflict("The bill amount or status changed. Refresh before collecting payment.");
   if(dao.referenceUsed(s,method,ref))throw conflict("This transaction reference has already been recorded.");
@@ -112,6 +113,62 @@ public class CheckoutServiceImpl implements CheckoutService{
   boolean first=true;
   for(var a:allocations)if(a.due().signum()>0){dao.allocate(s,a,method,first?ref:null,actor);first=false;}
   dao.redeemCoupon(s);dao.settle(s);notify(s);return dao.detail(s);
+ }
+ private void validateTender(String method,String ref){
+  if(!Set.of("CASH","UPI","CARD").contains(method)||(!"CASH".equals(method)&&ref==null))
+   throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Choose cash or enter a verified UPI or card transaction reference.");
+ }
+ @Transactional
+ public Detail confirmRound(UUID tenant,UUID visit,UUID order,Confirm request,Authentication auth){
+  UUID actor=billingAccess.requireCheckoutOperator(tenant,request.branchId(),auth);
+  var s=scope(tenant,request.branchId(),visit);
+  dao.lock(s);
+  String method=request.method().trim().toUpperCase(Locale.ROOT);
+  String ref=request.reference()==null||request.reference().isBlank()?null:request.reference().trim().toUpperCase(Locale.ROOT);
+  validateTender(method,ref);
+  var recorded=dao.replay(s,request.paymentKey());
+  if(recorded.isPresent()){
+   var payment=recorded.get();
+   if(!visit.equals(payment.get("visit_id"))||!order.equals(payment.get("prepaid_order_id"))
+    ||!Objects.equals(payment.get("provider"),"MANUAL_"+method)
+    ||!Objects.equals(payment.get("provider_order_id"),ref)
+    ||((BigDecimal)payment.get("amount")).compareTo(request.amount())!=0)
+    throw conflict("Payment key already used");
+   return dao.detail(s);
+  }
+  var b=dao.bill(s);
+  if(!"OPEN".equals(b.status())||b.disputes()>0)
+   throw conflict("Payment requires an open visit with no unresolved disputes.");
+  var round=dao.lockPendingRound(s,order).orElseThrow(()->conflict("This order is no longer awaiting payment."));
+  if(round.due().compareTo(request.amount())!=0)
+   throw conflict("The order amount changed. Refresh before collecting payment.");
+  if(dao.referenceUsed(s,method,ref))throw conflict("This transaction reference has already been recorded.");
+  try{dao.record(s,request.paymentKey(),method,ref,round.due(),actor,order);}
+  catch(org.springframework.dao.DuplicateKeyException duplicate){throw conflict("Payment was already recorded. Refresh the bill.");}
+  dao.allocate(s,round,method,ref,actor);
+  if(!dao.releaseRound(s,order))throw conflict("The order changed. Refresh the bill.");
+  events.publishAfterCommit(new RealtimeEvent(UUID.randomUUID(),"ORDER_STATUS_CHANGED",s.tenant(),s.branch(),order,1,
+   Instant.now(),Map.of("tableId",s.table().toString())));
+  notify(s);
+  return dao.detail(s);
+ }
+ @Transactional
+ public Detail finishPaidVisit(UUID tenant,UUID branch,UUID visit,Authentication auth){
+  billingAccess.requireCheckoutOperator(tenant,branch,auth);
+  var s=scope(tenant,branch,visit);
+  dao.lock(s);
+  var b=dao.bill(s);
+  if(Set.of("PAID","CLOSED").contains(b.status()))return dao.detail(s);
+  if(!"OPEN".equals(b.status())||b.disputes()>0||b.unfinished()!=0||b.orderCount()==0
+   ||b.total().signum()<=0||b.total().compareTo(b.paid())!=0||dao.hasPendingReview(s))
+   throw conflict("All orders must be served and fully paid before finishing the visit.");
+  var allocations=dao.allocations(s);
+  if(allocations.size()!=b.orderCount()||allocations.stream().anyMatch(a->a.due().signum()!=0))
+   throw conflict("Payment balances changed. Refresh the bill.");
+  dao.begin(s,b);
+  dao.settle(s);
+  notify(s);
+  return dao.detail(s);
  }
  @Transactional
  public Detail report(Scope s,UUID session,Report r){
@@ -142,6 +199,6 @@ public class CheckoutServiceImpl implements CheckoutService{
   if(!access.hasTenantWidePermission(auth,tenant,"staff:manage"))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Owner access required");
   String upi=update.upiId()==null?"":update.upiId().trim(),name=update.merchantName()==null?"":update.merchantName().trim();
   if(!upi.isEmpty()&&(!upi.matches("[A-Za-z0-9._-]{2,100}@[A-Za-z0-9.-]{2,50}")||name.isBlank()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Enter a valid merchant UPI ID and name.");
-  var m=new Merchant(upi.isEmpty()?null:upi,name.isEmpty()?null:name);dao.merchant(tenant,branch,m);return m;
+  var m=new Merchant(upi.isEmpty()?null:upi,name.isEmpty()?null:name,update.payBeforePreparation());dao.merchant(tenant,branch,m);return dao.merchant(tenant,branch);
  }
 }

@@ -82,13 +82,17 @@ public class OrderPlacementDao {
    WHERE tenant_id=? AND branch_id=? AND table_id=? AND idempotency_key=?
    """,table.tenantId(),table.branchId(),table.tableId(),key);
  }
- public void createOrder(UUID orderId,String orderNumber,QrTable table,UUID visitId,
+ public String createOrder(UUID orderId,String orderNumber,QrTable table,UUID visitId,
                          String name,String phone,String notes,BigDecimal total,String key,String requestHash){
-  jdbc.update("""
+  return jdbc.queryForObject("""
    INSERT INTO restaurant_orders
-    (id,tenant_id,branch_id,table_id,order_number,customer_name,notes,total_amount,customer_phone,table_visit_id,idempotency_key,request_hash)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-   """,orderId,table.tenantId(),table.branchId(),table.tableId(),orderNumber,name,notes,total,phone,visitId,key,requestHash);
+    (id,tenant_id,branch_id,table_id,order_number,customer_name,notes,total_amount,customer_phone,table_visit_id,idempotency_key,request_hash,status)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ? > 0 AND EXISTS(
+     SELECT 1 FROM branch_checkout_settings WHERE tenant_id=? AND branch_id=? AND pay_before_preparation
+   ) THEN 'AWAITING_PAYMENT' ELSE 'NEW' END)
+   RETURNING status
+   """,String.class,orderId,table.tenantId(),table.branchId(),table.tableId(),orderNumber,name,notes,total,phone,visitId,key,requestHash,
+   total,table.tenantId(),table.branchId());
  }
  public void requestCoupon(QrTable table,UUID order,String code){
   if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 "+com.restaurantos.modules.growth.repository.PromotionAvailability.FROM+" AND p.code=?)",Boolean.class,table.branchId(),table.tenantId(),code)))throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"Coupon is unavailable or expired. Remove it to continue ordering.");

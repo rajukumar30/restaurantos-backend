@@ -54,6 +54,16 @@ public class CheckoutController{
  public ApiResponse<Detail> resume(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody VisitAction r,Authentication auth){return ApiResponse.success("Ordering resumed",service.change(tenant,r.branchId(),visit,false,auth));}
  @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/confirm")
  public ApiResponse<Detail> confirm(@PathVariable UUID tenant,@PathVariable UUID visit,@Valid @RequestBody Confirm r,Authentication auth){return ApiResponse.success("Payment recorded",service.confirm(tenant,visit,r,auth));}
+ @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/rounds/{order}/confirm")
+ public ApiResponse<Detail> confirmRound(@PathVariable UUID tenant,@PathVariable UUID visit,@PathVariable UUID order,
+  @Valid @RequestBody Confirm r,Authentication auth){
+  return ApiResponse.success("Order payment recorded",service.confirmRound(tenant,visit,order,r,auth));
+ }
+ @PostMapping("/api/v1/tenants/{tenant}/checkout/{visit}/finish-paid-visit")
+ public ApiResponse<Detail> finishPaidVisit(@PathVariable UUID tenant,@PathVariable UUID visit,
+  @Valid @RequestBody VisitAction r,Authentication auth){
+  return ApiResponse.success("Paid visit finished",service.finishPaidVisit(tenant,r.branchId(),visit,auth));
+ }
  @GetMapping("/api/v1/tenants/{tenant}/checkout-settings")
  public ApiResponse<Merchant> settings(@PathVariable UUID tenant,@RequestParam UUID branchId,Authentication auth){return ApiResponse.success("Merchant loaded",service.merchant(tenant,branchId,null,auth));}
  @PutMapping("/api/v1/tenants/{tenant}/checkout-settings")

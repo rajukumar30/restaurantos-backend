@@ -13,6 +13,7 @@ public final class OrderStatusGuard {
    """,(row,index)->row.getObject(1,UUID.class),tenant,branch,order);
  }
  public static final String MUTABLE="""
+   AND status <> 'AWAITING_PAYMENT'
    AND NOT EXISTS(SELECT 1 FROM order_disputes d WHERE d.order_id=restaurant_orders.id AND d.status='OPEN')
    AND (table_visit_id IS NULL OR EXISTS(SELECT 1 FROM table_visits v WHERE v.id=restaurant_orders.table_visit_id
     AND v.tenant_id=restaurant_orders.tenant_id AND v.branch_id=restaurant_orders.branch_id AND v.status='OPEN'))

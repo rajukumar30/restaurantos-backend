@@ -47,7 +47,29 @@ public class CheckoutDao{
  public Detail detail(Scope s){return new Detail(bill(s),jdbc.query("""
  SELECT o.order_number,i.item_name,i.quantity,i.line_total FROM restaurant_orders o JOIN restaurant_order_items i ON i.tenant_id=o.tenant_id AND i.order_id=o.id
  WHERE o.tenant_id=? AND o.branch_id=? AND o.table_visit_id=? AND o.status<>'CANCELLED' ORDER BY o.created_at,o.id,i.created_at,i.id
- """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s),requestedCoupons(s));}
+ """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s),requestedCoupons(s),pendingRounds(s));}
+ public List<PendingRound> pendingRounds(Scope s){
+  return jdbc.query("""
+   SELECT id,order_number,total_amount FROM restaurant_orders
+   WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND status='AWAITING_PAYMENT'
+   ORDER BY created_at,id
+   """,(r,i)->new PendingRound(r.getObject(1,UUID.class),r.getString(2),r.getBigDecimal(3)),s.tenant(),s.branch(),s.visit());
+ }
+ public Optional<Allocation> lockPendingRound(Scope s,UUID order){
+  return jdbc.query("""
+   SELECT o.id,o.total_amount FROM restaurant_orders o
+   WHERE o.tenant_id=? AND o.branch_id=? AND o.table_visit_id=? AND o.id=? AND o.status='AWAITING_PAYMENT'
+     AND o.total_amount>0 AND NOT EXISTS(
+       SELECT 1 FROM restaurant_order_payments p WHERE p.tenant_id=o.tenant_id AND p.branch_id=o.branch_id AND p.order_id=o.id)
+   FOR UPDATE OF o
+   """,(r,i)->new Allocation(r.getObject(1,UUID.class),r.getBigDecimal(2)),s.tenant(),s.branch(),s.visit(),order).stream().findFirst();
+ }
+ public boolean releaseRound(Scope s,UUID order){
+  return jdbc.update("""
+   UPDATE restaurant_orders SET status='NEW',updated_at=NOW()
+   WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND id=? AND status='AWAITING_PAYMENT'
+   """,s.tenant(),s.branch(),s.visit(),order)==1;
+ }
  public Page page(UUID tenant,UUID branch,String filter,String search,int page,int size){
   String where=" WHERE v.tenant_id=? AND v.branch_id=? AND EXISTS(SELECT 1 FROM restaurant_orders o WHERE o.tenant_id=v.tenant_id AND o.branch_id=v.branch_id AND o.table_visit_id=v.id AND o.status<>'CANCELLED')";
   if("pending".equals(filter))where+=" AND v.status IN ('OPEN','PAYMENT_PENDING')";
@@ -133,11 +155,12 @@ public class CheckoutDao{
   jdbc.update("UPDATE restaurant_orders SET total_amount=total_amount+checkout_discount,checkout_discount=0 WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND checkout_discount>0",s.tenant(),s.branch(),s.visit());
  }
  public void redeemCoupon(Scope s){jdbc.update("UPDATE checkout_promotion_redemptions SET status='REDEEMED',resolved_at=now() WHERE tenant_id=? AND branch_id=? AND visit_id=? AND status='RESERVED'",s.tenant(),s.branch(),s.visit());}
- public Merchant merchant(UUID tenant,UUID branch){return jdbc.query("SELECT upi_id,merchant_name FROM branch_checkout_settings WHERE tenant_id=? AND branch_id=?",(r,i)->new Merchant(r.getString(1),r.getString(2)),tenant,branch).stream().findFirst().orElse(new Merchant(null,null));}
+ public Merchant merchant(UUID tenant,UUID branch){return jdbc.query("SELECT upi_id,merchant_name,pay_before_preparation FROM branch_checkout_settings WHERE tenant_id=? AND branch_id=?",(r,i)->new Merchant(r.getString(1),r.getString(2),r.getBoolean(3)),tenant,branch).stream().findFirst().orElse(new Merchant(null,null,false));}
  public void merchant(UUID tenant,UUID branch,Merchant m){jdbc.update("""
- INSERT INTO branch_checkout_settings(tenant_id,branch_id,upi_id,merchant_name) VALUES(?,?,?,?)
- ON CONFLICT(tenant_id,branch_id) DO UPDATE SET upi_id=EXCLUDED.upi_id,merchant_name=EXCLUDED.merchant_name,updated_at=NOW()
- """,tenant,branch,m.upiId(),m.merchantName());}
+ INSERT INTO branch_checkout_settings(tenant_id,branch_id,upi_id,merchant_name,pay_before_preparation) VALUES(?,?,?,?,COALESCE(?,FALSE))
+ ON CONFLICT(tenant_id,branch_id) DO UPDATE SET upi_id=EXCLUDED.upi_id,merchant_name=EXCLUDED.merchant_name,
+  pay_before_preparation=COALESCE(?,branch_checkout_settings.pay_before_preparation),updated_at=NOW()
+ """,tenant,branch,m.upiId(),m.merchantName(),m.payBeforePreparation(),m.payBeforePreparation());}
  public boolean hasPendingReview(Scope s){
   return Boolean.TRUE.equals(jdbc.queryForObject("""
    SELECT EXISTS(SELECT 1 FROM order_review_requests WHERE tenant_id=? AND branch_id=? AND visit_id=?
@@ -151,7 +174,7 @@ public class CheckoutDao{
  jdbc.update("UPDATE order_review_requests SET status='REJECTED',resolved_at=NOW(),resolution='Checkout started' WHERE tenant_id=? AND branch_id=? AND visit_id=? AND status='PENDING'",s.tenant(),s.branch(),s.visit());}
  public BigDecimal frozen(Scope s){return jdbc.queryForObject("SELECT checkout_amount FROM table_visits WHERE tenant_id=? AND branch_id=? AND id=?",BigDecimal.class,s.tenant(),s.branch(),s.visit());}
  public void resume(Scope s){jdbc.update("UPDATE table_visits SET status='OPEN',checkout_amount=NULL,checkout_upi_id=NULL,checkout_merchant_name=NULL,checkout_requested_at=NULL WHERE tenant_id=? AND branch_id=? AND id=? AND status='PAYMENT_PENDING'",s.tenant(),s.branch(),s.visit());}
- public Optional<Map<String,Object>> replay(Scope s,UUID key){return jdbc.queryForList("SELECT provider,provider_order_id,amount,visit_id FROM table_bill_payments WHERE tenant_id=? AND id=? AND status='PAID'",s.tenant(),key).stream().findFirst();}
+ public Optional<Map<String,Object>> replay(Scope s,UUID key){return jdbc.queryForList("SELECT provider,provider_order_id,amount,visit_id,prepaid_order_id FROM table_bill_payments WHERE tenant_id=? AND id=? AND status='PAID'",s.tenant(),key).stream().findFirst();}
  public List<Allocation> allocations(Scope s){return jdbc.query("""
  SELECT o.id,o.total_amount-COALESCE((SELECT SUM(p.amount) FROM restaurant_order_payments p WHERE p.tenant_id=o.tenant_id AND p.branch_id=o.branch_id AND p.order_id=o.id),0) due
  FROM restaurant_orders o WHERE o.tenant_id=? AND o.branch_id=? AND o.table_visit_id=? AND o.status='SERVED' ORDER BY o.id FOR UPDATE OF o
@@ -160,10 +183,13 @@ public class CheckoutDao{
  SELECT EXISTS(SELECT 1 FROM restaurant_order_payments WHERE tenant_id=? AND method=? AND upper(reference)=?)
  """,Boolean.class,s.tenant(),method,ref));}
  public void record(Scope s,UUID key,String method,String ref,BigDecimal amount,UUID actor){
+  record(s,key,method,ref,amount,actor,null);
+ }
+ public void record(Scope s,UUID key,String method,String ref,BigDecimal amount,UUID actor,UUID prepaidOrder){
   jdbc.update("""
-      INSERT INTO table_bill_payments(id,tenant_id,visit_id,provider,provider_order_id,provider_payment_id,amount,status,confirmed_at,recorded_by)
-      VALUES(?,?,?,?,?,?,?,'PAID',NOW(),?)
-      """,key,s.tenant(),s.visit(),"MANUAL_"+method,ref,key.toString(),amount,actor);
+      INSERT INTO table_bill_payments(id,tenant_id,visit_id,provider,provider_order_id,provider_payment_id,amount,status,confirmed_at,recorded_by,prepaid_order_id)
+      VALUES(?,?,?,?,?,?,?,'PAID',NOW(),?,?)
+      """,key,s.tenant(),s.visit(),"MANUAL_"+method,ref,key.toString(),amount,actor,prepaidOrder);
  }
  public void allocate(Scope s,Allocation a,String method,String ref,UUID actor){jdbc.update("""
  INSERT INTO restaurant_order_payments(id,tenant_id,branch_id,order_id,amount,method,reference,recorded_by) VALUES(?,?,?,?,?,?,?,?)

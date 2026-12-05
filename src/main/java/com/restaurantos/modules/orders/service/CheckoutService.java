@@ -13,6 +13,8 @@ public interface CheckoutService{
  Detail guestCoupon(Scope scope,UUID session,String code);
  Detail beginWithoutCoupon(UUID tenant,UUID branch,UUID visit,Authentication auth);
  Detail beginWithCoupon(UUID tenant,UUID visit,CouponRequest request,Authentication auth);
+ Detail confirmRound(UUID tenant,UUID visit,UUID order,Confirm request,Authentication auth);
+ Detail finishPaidVisit(UUID tenant,UUID branch,UUID visit,Authentication auth);
  Detail confirm(UUID tenant,UUID visit,Confirm request,Authentication auth);
  Detail report(Scope scope,UUID session,Report report);
  Detail resolve(UUID tenant,UUID visit,UUID dispute,Resolve request,Authentication auth);

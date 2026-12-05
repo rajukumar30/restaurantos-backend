@@ -17,6 +17,7 @@ import com.restaurantos.modules.orders.dto.CheckoutDto.*;
 import com.restaurantos.modules.orders.repository.BillReceiptDao;
 import com.restaurantos.modules.orders.repository.CheckoutDao;
 import com.restaurantos.modules.orders.repository.OrderQueryDao;
+import com.restaurantos.modules.orders.repository.OrderPlacementDao;
 import com.restaurantos.modules.staff.dto.StaffOperationsDto.KitchenStatusRequest;
 import com.restaurantos.modules.staff.repository.StaffOperationsDao;
 import com.restaurantos.modules.staff.service.impl.StaffOperationsServiceImpl;
@@ -289,6 +290,67 @@ class SharedVisitBillPostgresTest {
         assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM service_requests WHERE id=?",String.class,cleaning));
         assertEquals("REQUESTED",jdbc.queryForObject("SELECT status FROM service_requests WHERE id=?",String.class,oldRequest));
         verify(events,times(5)).publishServiceRequestAfterCommit(any());
+    }
+
+    @Test
+    void prepaymentReleasesOnlyItsOwnRoundAndKeepsTheTableOpen() throws Exception {
+        seed();
+        var features=mock(TenantFeatureAccess.class);
+        var access=new TenantAccessService(new TenantAccessDao(jdbc));
+        var events=mock(RealtimeEventPublisher.class);
+        var dao=new CheckoutDao(jdbc);
+        var checkout=new CheckoutServiceImpl(dao,new VisitBillingAccess(access,new StaffBillingDao(jdbc),features),access,features,events);
+        var placement=new OrderPlacementDao(jdbc);
+        var orders=new OrderQueryServiceImpl(new OrderQueryDao(jdbc),access,features,events);
+        var kitchenOps=new StaffOperationsServiceImpl(new StaffOperationsDao(jdbc),access,features,events);
+        var dining=new DiningSessionService(new DiningDao(jdbc),access,features,new BCryptPasswordEncoder());
+        var guest=new CheckoutController(checkout,dining);
+        var cashier=staff("CASHIER",branch);
+        var kitchen=staff("KITCHEN",branch);
+        var waiter=staff("WAITER",branch);
+        var tableScope=placement.findActiveTable(qr).getFirst();
+
+        var postpaid=UUID.randomUUID();
+        assertEquals("NEW",placement.createOrder(postpaid,"Postpaid",tableScope,visit,"Guest",null,null,ROUND_ONE,null,null));
+        jdbc.update("DELETE FROM restaurant_orders WHERE id=?",postpaid);
+        dao.merchant(tenant,branch,new Merchant("fixture@bank","Fixture",true));
+        String sessionToken=session(visit,true,false);
+        UUID first=UUID.randomUUID(),second=UUID.randomUUID();
+        assertEquals("AWAITING_PAYMENT",placement.createOrder(first,"Prepaid 1",tableScope,visit,"Guest",null,null,ROUND_ONE,null,null));
+        assertEquals("AWAITING_PAYMENT",placement.createOrder(second,"Prepaid 2",tableScope,visit,"Guest",null,null,ROUND_TWO,null,null));
+        assertEquals(2,tx.execute(t->guest.current(qr,sessionToken)).getBody().data().pendingRounds().size());
+        assertTrue(orders.listLive(tenant,branch,kitchen).isEmpty());
+        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,
+                ()->tx.execute(t->kitchenOps.kitchenStatus(tenant,first,new KitchenStatusRequest(branch,"PREPARING"),kitchen))).getStatusCode());
+        var payment=new Confirm(branch,UUID.randomUUID(),ROUND_ONE,"CASH",null);
+        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,
+                ()->tx.execute(t->checkout.confirmRound(tenant,visit,first,payment,kitchen))).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,
+                ()->tx.execute(t->checkout.confirmRound(tenant,visit,second,payment,cashier))).getStatusCode());
+        var bill=tx.execute(t->checkout.confirmRound(tenant,visit,first,payment,cashier));
+        assertEquals("OPEN",bill.bill().status());
+        assertEquals(ROUND_TWO,bill.bill().due());
+        assertEquals(second,bill.pendingRounds().getFirst().orderId());
+        assertEquals(first,orders.listLive(tenant,branch,kitchen).getFirst().id());
+        tx.execute(t->checkout.confirmRound(tenant,visit,first,payment,cashier));
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM restaurant_order_payments WHERE order_id=?",Integer.class,first));
+        verify(events,times(1)).publishAfterCommit(any());
+        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,
+                ()->tx.execute(t->checkout.confirmRound(tenant,visit,second,payment,cashier))).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,
+                ()->tx.execute(t->checkout.finishPaidVisit(tenant,branch,visit,cashier))).getStatusCode());
+        for(String status:java.util.List.of("ACCEPTED","PREPARING","READY"))
+            tx.execute(t->kitchenOps.kitchenStatus(tenant,first,new KitchenStatusRequest(branch,status),kitchen));
+        tx.execute(t->orders.updateStatus(tenant,first,new UpdateOrderStatusRequest(branch,"SERVED"),waiter));
+        assertEquals("OPEN",tx.execute(t->checkout.detail(tenant,branch,visit,cashier)).bill().status());
+        assertEquals("AWAITING_PAYMENT",jdbc.queryForObject("SELECT status FROM restaurant_orders WHERE id=?",String.class,second));
+
+        tx.execute(t->checkout.confirmRound(tenant,visit,second,new Confirm(branch,UUID.randomUUID(),ROUND_TWO,"CASH",null),cashier));
+        for(String status:java.util.List.of("ACCEPTED","PREPARING","READY"))
+            tx.execute(t->kitchenOps.kitchenStatus(tenant,second,new KitchenStatusRequest(branch,status),kitchen));
+        tx.execute(t->orders.updateStatus(tenant,second,new UpdateOrderStatusRequest(branch,"SERVED"),waiter));
+        assertEquals("OPEN",tx.execute(t->checkout.detail(tenant,branch,visit,cashier)).bill().status());
+        assertEquals("PAID",tx.execute(t->checkout.finishPaidVisit(tenant,branch,visit,cashier)).bill().status());
     }
 
     private void billingReady(CheckoutServiceImpl billing,UsernamePasswordAuthenticationToken cashier) {

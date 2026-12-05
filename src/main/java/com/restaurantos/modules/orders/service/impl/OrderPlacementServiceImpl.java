@@ -87,10 +87,15 @@ public class OrderPlacementServiceImpl implements OrderPlacementService {
   UUID orderId=reservedId==null?UUID.randomUUID():reservedId;
   String orderNumber="R"+(reservedId==null?UUID.randomUUID():reservedId).toString().replace("-","").substring(0,9).toUpperCase(Locale.ROOT);
   String notes=request.notes()==null||request.notes().isBlank()?null:request.notes().trim();
-  dao.createOrder(orderId,orderNumber,table,visitId,request.customerName().trim(),request.customerPhone(),notes,total,idempotencyKey,requestHash);
+  String status=dao.createOrder(orderId,orderNumber,table,visitId,request.customerName().trim(),request.customerPhone(),notes,total,idempotencyKey,requestHash);
   if(request.couponCode()!=null)dao.requestCoupon(table,orderId,request.couponCode());
   dao.createOrderItems(table.tenantId(),orderId,lines);
-  events.publishAfterCommit(new RealtimeEvent(UUID.randomUUID(),"ORDER_CREATED",table.tenantId(),table.branchId(),orderId,1,java.time.Instant.now(),Map.of("tableId",table.tableId().toString())));
-  return new OrderReceipt(orderId,orderNumber,table.displayName(),total,"NEW");
+  var payload=Map.of("tableId",table.tableId().toString());
+  if("AWAITING_PAYMENT".equals(status)){
+   events.publishBillingAfterCommit(new RealtimeEvent(UUID.randomUUID(),"BILL_CHANGED",table.tenantId(),table.branchId(),visitId,1,java.time.Instant.now(),payload));
+  }else{
+   events.publishAfterCommit(new RealtimeEvent(UUID.randomUUID(),"ORDER_CREATED",table.tenantId(),table.branchId(),orderId,1,java.time.Instant.now(),payload));
+  }
+  return new OrderReceipt(orderId,orderNumber,table.displayName(),total,status);
  }
 }
