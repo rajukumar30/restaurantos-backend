@@ -267,6 +267,14 @@ class PickupDao {
         return withItems(headers);
     }
 
+    List<Order> findPaidOrder(UUID tenant, UUID branch, long pickupNumber) {
+        return withItems(jdbc.query("""
+                SELECT o.id,o.pickup_number,o.amount_paise,o.paid_at,o.notes,r.code AS coupon_code,r.discount_paise
+                FROM pickup_orders o LEFT JOIN pickup_promotion_reservations r ON r.order_id=o.id
+                WHERE o.tenant_id=? AND o.branch_id=? AND o.pickup_number=? AND o.paid_at IS NOT NULL
+                """, (rs, n) -> header(rs, null), tenant, branch, pickupNumber));
+    }
+
     void auditContacts(UUID actor, UUID tenant, UUID branch, List<Order> orders) {
         var disclosed = orders.stream().filter(order -> order.contact() != null)
                 .map(order -> new Object[]{actor, tenant, branch, order.id()}).toList();

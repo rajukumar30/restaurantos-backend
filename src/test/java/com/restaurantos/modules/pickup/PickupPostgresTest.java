@@ -209,7 +209,7 @@ class PickupPostgresTest {
                 "SELECT guest_contact_ciphertext FROM pickup_orders WHERE id=?", String.class, legacyId)));
         assertThrows(IllegalStateException.class, () -> tx.executeWithoutResult(s ->
                 legacy.updateGuestDetails(tenant, branch, legacyId, legacyContact, null)));
-        assertTrue(service.queue(tenant, branch, auth).isEmpty());
+        assertTrue(service.queue(tenant, branch, null, auth).isEmpty());
         assertTrue(service.orders(tenant, branch, false, auth).isEmpty());
         assertTrue(service.orders(tenant, branch, true, auth).isEmpty());
         String trackingPath = "/api/v1/public/pickup/" + branch + "/tracking";
@@ -221,7 +221,7 @@ class PickupPostgresTest {
         service.webhook(branch, new String(captured(suffix, 18000), StandardCharsets.UTF_8)
                 .replace("\"INR\"", "\"USD\"").getBytes(StandardCharsets.UTF_8), "verified");
         service.webhook(branch, captured(suffix, 17999), "verified");
-        assertTrue(service.queue(tenant, branch, auth).isEmpty());
+        assertTrue(service.queue(tenant, branch, null, auth).isEmpty());
         assertEquals(List.of("pay_" + suffix), service.paymentReview(tenant, branch, auth).stream()
                 .map(PaymentReview::paymentId).toList());
         assertThrows(ResponseStatusException.class, () -> service.paymentReview(tenant, branch, kitchen));
@@ -235,6 +235,7 @@ class PickupPostgresTest {
                 .thenReturn(json.createArrayNode().add(failedPayment).add(payment));
         assertNull(service.verify(branch, token, null).paidAt());
         assertNull(service.verify(branch, token, null).paidAt());
+        assertTrue(service.queue(tenant, branch, "P001", kitchen).isEmpty());
         verify(gateway, times(1)).orderPayments(merchant, checkout.gatewayOrderId());
         jdbc.update("""
                 UPDATE pickup_payment_attempts SET last_reconciled_at=NOW() - INTERVAL '31 seconds' WHERE order_id=?
@@ -247,6 +248,17 @@ class PickupPostgresTest {
                 .replace("payment.captured", "payment.failed").getBytes(StandardCharsets.UTF_8), "verified");
         assertEquals(paid.pickupNumber(), service.track(branch, token).pickupNumber());
         assertNotNull(paid.pickupNumber());
+        String queuePath = "/api/v1/tenants/" + tenant + "/branches/" + branch + "/pickup/queue";
+        mvc.perform(get(queuePath).principal(kitchen)
+                        .param("pickupNumber", "#" + paid.pickupNumber().toLowerCase(java.util.Locale.ROOT)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].pickupNumber").value(paid.pickupNumber()))
+                .andExpect(jsonPath("$.data[0].contact").doesNotExist())
+                .andExpect(jsonPath("$.data[1]").doesNotExist());
+        mvc.perform(get(queuePath).principal(kitchen).param("pickupNumber", "P9223372036854775808"))
+                .andExpect(status().isBadRequest());
+        long pickupNumber = Long.parseLong(paid.pickupNumber().substring(1));
+        assertTrue(dao.findPaidOrder(tenant, UUID.randomUUID(), pickupNumber).isEmpty());
         mvc.perform(get(trackingPath).header("X-Pickup-Token", token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(orderId.toString()))
                 .andExpect(jsonPath("$.data.pickupNumber").value(paid.pickupNumber()))
@@ -258,8 +270,8 @@ class PickupPostgresTest {
                 .andExpect(jsonPath("$.data.items[1].unitPricePaise").value(15000))
                 .andExpect(jsonPath("$.data.contact").doesNotExist());
         assertNull(paid.contact());
-        assertEquals("No chilli", service.queue(tenant, branch, auth).getFirst().notes());
-        assertNull(service.queue(tenant, branch, auth).getFirst().contact());
+        assertEquals("No chilli", service.queue(tenant, branch, null, auth).getFirst().notes());
+        assertNull(service.queue(tenant, branch, null, auth).getFirst().contact());
         assertNull(service.orders(tenant, branch, false, kitchen).getFirst().contact());
         var denied = assertThrows(ResponseStatusException.class,
                 () -> service.orders(UUID.randomUUID(), branch, false, auth));
@@ -274,11 +286,11 @@ class PickupPostgresTest {
         jdbc.update("UPDATE pickup_orders SET guest_contact_ciphertext='invalid' WHERE id=?", orderId);
         assertThrows(IllegalStateException.class, () -> tx.execute(s -> service.orders(tenant, branch, false, auth)));
         assertNull(service.track(branch, token).contact());
-        assertNull(service.queue(tenant, branch, auth).getFirst().contact());
+        assertNull(service.queue(tenant, branch, null, auth).getFirst().contact());
         jdbc.update("UPDATE pickup_orders SET guest_contact_ciphertext=? WHERE id=?", ciphertext, orderId);
         service.webhook(branch, captured(suffix, 18000), "verified");
         assertEquals(paid.pickupNumber(), service.track(branch, token).pickupNumber());
-        assertEquals(1, service.queue(tenant, branch, auth).size());
+        assertEquals(1, service.queue(tenant, branch, null, auth).size());
         assertEquals(List.of(paid.id()), service.orders(tenant, branch, false, auth).stream().map(Order::id).toList());
         assertTrue(service.orders(tenant, branch, true, auth).isEmpty());
         UUID readyItem = paid.items().getFirst().id();
@@ -288,8 +300,13 @@ class PickupPostgresTest {
         service.advance(tenant, branch, readyItem, "READY", auth);
         service.advance(tenant, branch, readyItem, "READY", auth);
         assertEquals(List.of(paid.pickupNumber()), service.board(branch));
-        service.advance(tenant, branch, readyItem, "COLLECTED", auth);
-        service.advance(tenant, branch, readyItem, "COLLECTED", auth);
+        var handoff = new java.util.concurrent.CyclicBarrier(2);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var results = executor.<Void>invokeAll(List.of(
+                    () -> { handoff.await(); service.advance(tenant, branch, readyItem, "COLLECTED", auth); return null; },
+                    () -> { handoff.await(); service.advance(tenant, branch, readyItem, "COLLECTED", kitchen); return null; }));
+            for (var result : results) result.get();
+        }
         assertThrows(ResponseStatusException.class, () -> service.advance(tenant, branch, readyItem, "READY", auth));
         assertTrue(service.board(branch).isEmpty());
         assertEquals(List.of("COLLECTED", "PREPARING"), service.track(branch, token).items().stream().map(Item::status).toList());
@@ -300,7 +317,10 @@ class PickupPostgresTest {
                 .andExpect(jsonPath("$.data.items[0].status").value("COLLECTED"))
                 .andExpect(jsonPath("$.data.items[1].status").value("COLLECTED"))
                 .andExpect(jsonPath("$.data.amountPaise").value(18000));
-        assertTrue(service.queue(tenant, branch, auth).isEmpty());
+        assertTrue(service.queue(tenant, branch, null, auth).isEmpty());
+        var collected = service.queue(tenant, branch, Long.toString(pickupNumber), kitchen).getFirst();
+        assertEquals(paid.id(), collected.id());
+        assertTrue(collected.items().stream().allMatch(item -> item.status().equals("COLLECTED")));
         assertTrue(service.orders(tenant, branch, false, auth).isEmpty());
         assertEquals(List.of(paid.id()), service.orders(tenant, branch, true, auth).stream().map(Order::id).toList());
         assertNull(service.orders(tenant, branch, true, kitchen).getFirst().contact());

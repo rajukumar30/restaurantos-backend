@@ -321,11 +321,23 @@ public class PickupService {
         return new Settings(enabled, current.paymentsConfigured());
     }
 
-    List<Order> queue(UUID tenant, UUID branch, Authentication auth) {
+    List<Order> queue(UUID tenant, UUID branch, String pickupNumber, Authentication auth) {
         access.requirePermission(auth, tenant, branch, "kitchen:operate");
         access.requireBranchInTenant(tenant, branch);
         requireSelfService(branch);
-        return dao.orders(tenant, branch, false, false);
+        if (pickupNumber == null) return dao.orders(tenant, branch, false, false);
+        String value = pickupNumber.trim();
+        if (!value.matches("(?i)#?P?[0-9]{1,19}")) {
+            throw error(HttpStatus.BAD_REQUEST, "Enter a pickup number such as P042.");
+        }
+        long number;
+        try {
+            number = Long.parseLong(value.replaceFirst("(?i)^#?P?", ""));
+        } catch (NumberFormatException e) {
+            throw error(HttpStatus.BAD_REQUEST, "Enter a pickup number such as P042.");
+        }
+        if (number == 0) throw error(HttpStatus.BAD_REQUEST, "Enter a pickup number such as P042.");
+        return dao.findPaidOrder(tenant, branch, number);
     }
 
     @Transactional

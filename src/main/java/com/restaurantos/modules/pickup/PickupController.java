@@ -97,8 +97,9 @@ public class PickupController {
     }
 
     @GetMapping("/tenants/{tenant}/branches/{branch}/pickup/queue")
-    ApiResponse<List<Order>> queue(@PathVariable UUID tenant, @PathVariable UUID branch, Authentication auth) {
-        return ApiResponse.success("Pickup queue", service.queue(tenant, branch, auth));
+    ApiResponse<List<Order>> queue(@PathVariable UUID tenant, @PathVariable UUID branch,
+                                   @RequestParam(required = false) String pickupNumber, Authentication auth) {
+        return ApiResponse.success("Pickup queue", service.queue(tenant, branch, pickupNumber, auth));
     }
 
     @GetMapping("/tenants/{tenant}/branches/{branch}/pickup/orders")
