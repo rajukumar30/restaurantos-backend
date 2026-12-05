@@ -101,7 +101,7 @@ public class StaffAdministrationDao {
     public void updateStaff(UUID tenant,UUID branch,UUID membership,UUID user,String name,String phone,String status,UUID role){
         jdbc.update("UPDATE app_users SET name=?,phone=?,status=?,updated_at=NOW() WHERE id=?",name,phone,status,user);
         // Inactive membership blocks tenant permissions even for already-issued JWTs.
-        jdbc.update("UPDATE tenant_users SET status=?,updated_at=NOW() WHERE tenant_id=? AND id=? AND user_id=?",status,tenant,membership,user);
+        jdbc.update("UPDATE tenant_users SET status=? WHERE tenant_id=? AND id=? AND user_id=?",status,tenant,membership,user);
         jdbc.update("UPDATE user_roles SET role_id=? WHERE tenant_id=? AND tenant_user_id=? AND branch_id=?",role,tenant,membership,branch);
     }
 
