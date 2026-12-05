@@ -13,6 +13,10 @@ import java.util.List;
 @Component
 public class BillReceiptRenderer {
     public byte[] render(String billNumber, String tableName, List<String> items, BigDecimal total) throws IOException {
+        return render(billNumber,tableName,items,total,false);
+    }
+
+    byte[] render(String billNumber, String location, List<String> items, BigDecimal total, boolean pickup) throws IOException {
         try (PDDocument document = new PDDocument(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             PDType1Font regular = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
             PDType1Font bold = new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD);
@@ -20,15 +24,15 @@ public class BillReceiptRenderer {
             try {
                 float y = 790;
                 y = write(stream,bold,16,y,"ORVILO - PAID RECEIPT");
-                y = write(stream,regular,11,y,"Bill: " + billNumber);
-                y = write(stream,regular,11,y,"Table: " + tableName);
+                y = write(stream,regular,11,y,(pickup ? "Pickup: " : "Bill: ") + billNumber);
+                y = write(stream,regular,11,y,(pickup ? "Branch: " : "Table: ") + location);
                 y -= 12;
                 for (String item : items) {
                     if (y < 100) {
                         stream.close();
                         stream = newPage(document);
                         y = write(stream,bold,12,790,"ORVILO - RECEIPT CONTINUED");
-                        y = write(stream,regular,10,y,"Bill: " + billNumber);
+                        y = write(stream,regular,10,y,(pickup ? "Pickup: " : "Bill: ") + billNumber);
                         y -= 12;
                     }
                     y = write(stream,regular,10,y,item);

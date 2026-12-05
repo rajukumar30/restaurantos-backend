@@ -367,6 +367,65 @@ class PickupPostgresTest {
         }
     }
 
+    @Test void pickupReceiptAndFeedbackShareTheSameExpiryAndAccessScope() throws Exception {
+        var source = new DriverManagerDataSource(System.getenv("ORVILO_TEST_DATABASE"), "orvilo", "test");
+        var jdbc = new JdbcTemplate(source);
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        UUID tenant = UUID.randomUUID(), branch = UUID.randomUUID(), other = UUID.randomUUID();
+        UUID order = UUID.randomUUID();
+        String token = UUID.randomUUID().toString().replace("-", "").repeat(2);
+        jdbc.update("INSERT INTO tenants(id,name,slug,subdomain,service_type) VALUES(?,'Fixture',?,?,'SELF_SERVICE_DINE_IN')",
+                tenant, tenant.toString(), tenant.toString());
+        jdbc.update("INSERT INTO branches(id,tenant_id,name,branch_code) VALUES(?,?,'Main','M'),(?,?,'Other','O')",
+                branch,tenant,other,tenant);
+        jdbc.update("""
+                INSERT INTO pickup_orders(id,tenant_id,branch_id,guest_token_hash,cart_hash,merchant_key_id,amount_paise)
+                VALUES(?,?,?,?,?,'fixture',3000)
+                """,order,tenant,branch,hashReceiptToken(token),hashReceiptToken(token));
+        jdbc.update("""
+                INSERT INTO pickup_items(order_id,menu_item_id,name,quantity,unit_price_paise,prep_minutes)
+                VALUES (?,?,'Idli',1,3000,2)
+                """,order,UUID.randomUUID());
+        var dao = new com.restaurantos.modules.orders.repository.BillReceiptDao(jdbc);
+        var service = new com.restaurantos.modules.orders.service.impl.BillReceiptServiceImpl(dao,
+                new com.restaurantos.modules.orders.service.impl.BillReceiptRenderer(),null,"https://example.invalid",2);
+        var receipts = new com.restaurantos.modules.orders.BillReceiptController(service,null);
+        var feedback = new com.restaurantos.modules.growth.repository.GuestFeedbackDao(jdbc);
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->tx.execute(status->receipts.issuePickup(branch,token))).getStatusCode().value());
+        jdbc.update("""
+                UPDATE pickup_orders SET paid_at=now(),pickup_number=nextval('pickup_number_seq'),gateway_payment_id=? WHERE id=?
+                ""","fixture-"+order,order);
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->tx.execute(status->receipts.issuePickup(other,token))).getStatusCode().value());
+        var link=tx.execute(status->receipts.issuePickup(branch,token));
+        assertEquals("no-store",link.getHeaders().getCacheControl());
+        var result=link.getBody().data();
+        assertTrue(result.expiresAt().isAfter(java.time.Instant.now().plusSeconds(7100)));
+        assertTrue(result.expiresAt().isBefore(java.time.Instant.now().plusSeconds(7300)));
+        String shared=result.url().substring(result.url().lastIndexOf('/')+1,result.url().length()-4);
+        String hash=hashReceiptToken(shared);
+        assertFalse(feedback.submit(hash,5,"Too early"));
+        var download=receipts.download(shared);
+        assertEquals("no-store",download.getHeaders().getCacheControl());
+        assertEquals("no-referrer",download.getHeaders().getFirst("Referrer-Policy"));
+        try(var pdf=org.apache.pdfbox.Loader.loadPDF(download.getBody())) {
+            String printed=new org.apache.pdfbox.text.PDFTextStripper().getText(pdf);
+            assertTrue(printed.contains("Idli"));
+            assertTrue(printed.contains("TOTAL PAID: INR 30.00"));
+        }
+        jdbc.update("UPDATE pickup_items SET status='COLLECTED' WHERE order_id=?",order);
+        assertTrue(feedback.submit(hash,5,"All collected"));
+        assertTrue(feedback.submit(hash,1,"Duplicate"));
+        assertEquals("All collected",jdbc.queryForObject("SELECT comment FROM customer_feedback WHERE pickup_order_id=?",String.class,order));
+        jdbc.update("UPDATE bill_receipt_links SET expires_at=now()-interval '1 second' WHERE pickup_order_id=?",order);
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->receipts.download(shared)).getStatusCode().value());
+        assertFalse(feedback.submit(hash,3,"Expired"));
+    }
+
+    private static String hashReceiptToken(String token) throws Exception {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(StandardCharsets.UTF_8)));
+    }
+
     private Integer attemptCouponCheckout(PickupService service,UUID branch,String token,CheckoutRequest request,
                                           java.util.concurrent.CyclicBarrier start) throws Exception {
         start.await(5,java.util.concurrent.TimeUnit.SECONDS);

@@ -23,8 +23,9 @@ public class GrowthDao {
  public List<Map<String,Object>> feedback(UUID tenantId){
   return jdbc.queryForList("""
    SELECT f.id,f.rating,f.comment,f.customer_name AS "customerName",
-    f.created_at AS "createdAt",f.owner_reply AS "ownerReply",v.bill_number AS "orderNumber"
+    f.created_at AS "createdAt",f.owner_reply AS "ownerReply",COALESCE(v.bill_number,'P'||lpad(o.pickup_number::text,greatest(3,length(o.pickup_number::text)),'0')) AS "orderNumber"
    FROM customer_feedback f LEFT JOIN table_visits v ON v.id=f.visit_id AND v.tenant_id=f.tenant_id
+   LEFT JOIN pickup_orders o ON o.id=f.pickup_order_id AND o.tenant_id=f.tenant_id
    WHERE f.tenant_id=? ORDER BY f.created_at DESC LIMIT 500
    """,tenantId);
  }

@@ -219,3 +219,9 @@ Place an order without signing in and confirm that saved contact details grant n
 Set up a pickup promo with one use. Apply and remove it before payment, then try that final use from two browsers. Only one checkout should reach the provider at the discounted amount. Verify the receipt shows the original line amounts, the promo discount and the captured total. Verify a failed payment does not reach the kitchen.
 
 A preview uses no coupon capacity. Starting payment reserves a use. A confirmed capture marks it redeemed. Closing the browser or dismissing checkout is not a provider cancellation. An already issued or uncertain provider order retains its reservation so a delayed capture can still honor the quoted discount. Reconcile abandoned provider orders before reissuing equivalent promo capacity. Do not compensate by editing the persisted discounted payment amount.
+
+### Guest receipts and feedback
+
+Use the HTTPS API origin for `restaurantos.receipts.public-base-url`. Optionally set `restaurantos.receipts.ttl-hours` (default 48, supported range 1–168). A receipt link is private and can be opened by anyone it is shared with until it expires. A new staff-issued link replaces existing links for the same table bill.
+
+Verify a paid table visit and a paid pickup order can each create, download and share a receipt. Verify pickup feedback becomes available after collection. Send two reviews using a valid link and confirm only the first appears. Expire the link and confirm both receipt download and feedback are rejected. Exercise the device share menu and WhatsApp with a test recipient before rollout.

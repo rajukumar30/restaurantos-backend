@@ -22,7 +22,7 @@ class BillReceiptServiceImplTest {
     private final BillReceiptRenderer renderer = mock(BillReceiptRenderer.class);
     private final VisitBillingAccess access = mock(VisitBillingAccess.class);
     private final BillReceiptServiceImpl service =
-        new BillReceiptServiceImpl(dao,renderer,access,"https://example.com/");
+        new BillReceiptServiceImpl(dao,renderer,access,"https://example.com/",48);
     private final UUID tenant = UUID.randomUUID(), visit = UUID.randomUUID(), branch = UUID.randomUUID();
     private final UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(UUID.randomUUID(),null);
 
@@ -30,7 +30,7 @@ class BillReceiptServiceImplTest {
         TenantAccessDao permissions = mock(TenantAccessDao.class);
         BillReceiptServiceImpl scopedService = new BillReceiptServiceImpl(dao, renderer,
             new VisitBillingAccess(new TenantAccessService(permissions), mock(StaffBillingDao.class),
-                mock(TenantFeatureAccess.class)), "https://example.com");
+                mock(TenantFeatureAccess.class)), "https://example.com",48);
         UUID allowedBranch = UUID.randomUUID();
         UUID user = (UUID) auth.getPrincipal();
         when(permissions.hasPermission(user, tenant, allowedBranch, "payments:read")).thenReturn(true);
@@ -47,7 +47,7 @@ class BillReceiptServiceImplTest {
         when(dao.lockVisitStatus(tenant,visit,branch)).thenReturn("PAID");
         assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
             () -> service.issue(tenant,visit,branch,auth)).getStatusCode());
-        verify(dao,never()).insertLink(any(),any(),any());
+        verify(dao,never()).insertLink(any(),any(),any(),any(),any());
     }
     @Test void issuesHashedOpaqueLinkOnlyAfterConfirmation() {
         when(dao.lockVisitStatus(tenant,visit,branch)).thenReturn("PAID");
@@ -57,7 +57,7 @@ class BillReceiptServiceImplTest {
         verify(access).requireStaff(tenant,branch,auth);
         verify(dao).deleteExistingLinks(tenant,visit);
         verify(dao).insertLink(argThat(hash -> hash.matches("[a-f0-9]{64}") &&
-            !link.url().contains(hash)),eq(tenant),eq(visit));
+            !link.url().contains(hash)),eq(tenant),eq(visit),isNull(),eq(link.expiresAt()));
     }
     @Test void rejectsMalformedTokenBeforeQuery() {
         assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,

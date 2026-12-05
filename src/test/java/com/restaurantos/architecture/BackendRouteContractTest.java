@@ -29,6 +29,8 @@ class BackendRouteContractTest {
             "POST /api/v1/tenants/{tenantId}/staff",
             "PATCH /api/v1/tenants/{tenantId}/staff/{userId}",
             "POST /api/v1/tenants/{tenantId}/bills/{visitId}/receipt-link",
+            "POST /api/v1/public/qr/{qr}/visit/receipt-link",
+            "POST /api/v1/public/pickup/{branch}/receipt-link",
             "GET /api/v1/public/receipts/{token}.pdf"
         );
         Set<String> actual = new HashSet<>();

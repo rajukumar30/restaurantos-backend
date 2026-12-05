@@ -65,8 +65,8 @@ class SharedVisitBillPostgresTest {
         var checkout=new CheckoutServiceImpl(new CheckoutDao(jdbc),layers,access,features,mock(RealtimeEventPublisher.class));
         var dining=new DiningSessionService(new DiningDao(jdbc),access,features,new BCryptPasswordEncoder());
         var guest=new CheckoutController(checkout,dining);
-        var receiptService=new BillReceiptServiceImpl(new BillReceiptDao(jdbc),new BillReceiptRenderer(),layers,"https://example.invalid");
-        var receipts=new BillReceiptController(receiptService);
+        var receiptService=new BillReceiptServiceImpl(new BillReceiptDao(jdbc),new BillReceiptRenderer(),layers,"https://example.invalid",48);
+        var receipts=new BillReceiptController(receiptService,dining);
         var cashier=staff("CASHIER",branch);
         var owner=staff("OWNER",null);
         var kitchen=staff("KITCHEN",branch);
@@ -121,12 +121,27 @@ class SharedVisitBillPostgresTest {
                 SELECT COUNT(*) FROM restaurant_order_payments WHERE order_id IN (?,?)
                 """,Integer.class,firstOrder,secondOrder));
 
+        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,
+                () -> tx.execute(s->receipts.issueGuest(otherQr,first))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,
+                () -> tx.execute(s->receipts.issueGuest(qr,unknown))).getStatusCode());
+        var guestLink=tx.execute(s->receipts.issueGuest(qr,first));
+        String guestReceipt=receiptToken(guestLink.getBody().data().url());
+        assertEquals("no-store",guestLink.getHeaders().getCacheControl());
+        assertNotNull(receipts.download(guestReceipt).getBody());
+        var feedback=new com.restaurantos.modules.growth.repository.GuestFeedbackDao(jdbc);
+        assertTrue(feedback.submit(hash(guestReceipt),5,"First review"));
+        assertTrue(feedback.submit(hash(guestReceipt),1,"Duplicate"));
+        assertEquals("First review",jdbc.queryForObject(
+                "SELECT comment FROM customer_feedback WHERE tenant_id=? AND visit_id=?",String.class,tenant,visit));
+
         String original=receiptToken(tx.execute(s->receipts.issue(tenant,visit,branch,cashier)).getBody().data().url());
         var link=tx.execute(s->receipts.issue(tenant,visit,branch,owner));
         assertEquals("no-store",link.getHeaders().getCacheControl());
         String replaced=receiptToken(link.getBody().data().url());
         assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
                 () -> receipts.download(original)).getStatusCode());
+        assertFalse(feedback.submit(hash(guestReceipt),4,"Replaced link"));
         var pdf=receipts.download(replaced);
         assertEquals("no-store",pdf.getHeaders().getCacheControl());
         try(var document=Loader.loadPDF(pdf.getBody())) {
@@ -141,6 +156,7 @@ class SharedVisitBillPostgresTest {
             status.setRollbackOnly();
         });
         jdbc.update("UPDATE bill_receipt_links SET expires_at=NOW()-INTERVAL '1 second' WHERE visit_id=?",visit);
+        assertFalse(feedback.submit(hash(replaced),4,"Expired link"));
         assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
                 () -> receipts.download(replaced)).getStatusCode());
     }
