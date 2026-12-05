@@ -36,6 +36,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -159,6 +160,44 @@ class WorkspaceRolePostgresTest {
                 SELECT count(*) FROM branch_manual_payment_access_audit
                 WHERE tenant_id=? AND branch_id=? AND tenant_user_id=? AND changed_by=?
                 """,Integer.class,tenant,branch,waiter.membership(),owner));
+    }
+
+    @Test
+    void currentSessionUsesChangedRoleAndBranchAssignment() throws Exception {
+        UUID owner = owner(tenant);
+        StaffRole manager = invite(owner, "MANAGER", true);
+        var ownerAuth = new UsernamePasswordAuthenticationToken(owner,null,List.of());
+        String token = token(manager.user());
+        String base = "/api/v1/tenants/" + tenant;
+        UUID order = jdbc.queryForObject("UPDATE restaurant_orders SET status='READY' WHERE tenant_id=? AND branch_id=? RETURNING id",
+                UUID.class,tenant,branch);
+
+        mvc.perform(get(base + "/staff-operations/access").param("branchId",branch.toString())
+                .header("Authorization","Bearer " + token)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roles[0]").value("MANAGER"));
+        String serve = """
+                {"branchId":"%s","status":"SERVED"}
+                """.formatted(branch);
+        mvc.perform(patch(base + "/orders/" + order + "/status").contentType(MediaType.APPLICATION_JSON).content(serve)
+                .header("Authorization","Bearer " + token)).andExpect(status().isOk());
+        request(token,tenant,branch,"checkout").andExpect(status().isOk());
+
+        staff.update(tenant,manager.user(),new UpdateStaffRequest(branch,"General staff",null,"STAFF","ACTIVE",null),ownerAuth);
+        mvc.perform(get(base + "/staff-operations/access").param("branchId",branch.toString())
+                .header("Authorization","Bearer " + token)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.roles[0]").value("STAFF"))
+                .andExpect(jsonPath("$.data.permissions.length()").value(1))
+                .andExpect(jsonPath("$.data.permissions[0]").value("orders:read"));
+        request(token,tenant,branch,"orders").andExpect(status().isOk());
+        request(token,tenant,branch,"checkout").andExpect(status().isForbidden());
+        mvc.perform(patch(base + "/orders/" + order + "/status").contentType(MediaType.APPLICATION_JSON).content(serve)
+                .header("Authorization","Bearer " + token)).andExpect(status().isForbidden());
+
+        jdbc.update("UPDATE branch_users SET status='INACTIVE' WHERE tenant_id=? AND branch_id=? AND tenant_user_id=?",
+                tenant,branch,manager.membership());
+        mvc.perform(get(base + "/staff-operations/branches").header("Authorization","Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
+        request(token,tenant,branch,"orders").andExpect(status().isForbidden());
     }
 
     @Test
