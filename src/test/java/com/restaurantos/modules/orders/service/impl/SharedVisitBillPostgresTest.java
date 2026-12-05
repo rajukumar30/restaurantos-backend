@@ -2,6 +2,15 @@ package com.restaurantos.modules.orders.service.impl;
 
 import com.restaurantos.modules.dining.repository.DiningDao;
 import com.restaurantos.modules.dining.service.DiningSessionService;
+import com.restaurantos.modules.floor.dto.FloorDto.FloorAction;
+import com.restaurantos.modules.floor.repository.FloorDao;
+import com.restaurantos.modules.floor.service.impl.FloorServiceImpl;
+import com.restaurantos.modules.orders.dto.OrderDto.UpdateOrderStatusRequest;
+import com.restaurantos.modules.service.ServiceRequestController;
+import com.restaurantos.modules.service.dto.ServiceRequestDto.CreateRequest;
+import com.restaurantos.modules.service.dto.ServiceRequestDto.UpdateRequest;
+import com.restaurantos.modules.service.repository.ServiceRequestDao;
+import com.restaurantos.modules.service.service.impl.ServiceRequestServiceImpl;
 import com.restaurantos.modules.orders.BillReceiptController;
 import com.restaurantos.modules.orders.CheckoutController;
 import com.restaurantos.modules.orders.dto.CheckoutDto.*;
@@ -216,6 +225,77 @@ class SharedVisitBillPostgresTest {
         assertEquals(history,recovered.listLive(tenant,branch,kitchen).getFirst());
     }
 
+    @Test
+    void waiterReceivesRequestsServesAndResetsOnlyTheCurrentVisit() throws Exception {
+        seed();
+        var features=mock(TenantFeatureAccess.class);
+        var access=new TenantAccessService(new TenantAccessDao(jdbc));
+        var events=mock(RealtimeEventPublisher.class);
+        var kitchen=staff("KITCHEN",branch);
+        var waiter=staff("WAITER",branch);
+        var cashier=staff("CASHIER",branch);
+        var dining=new DiningSessionService(new DiningDao(jdbc),access,features,new BCryptPasswordEncoder());
+        var orders=new OrderQueryServiceImpl(new OrderQueryDao(jdbc),access,features,events);
+        var service=new ServiceRequestServiceImpl(new ServiceRequestDao(jdbc),access,features,events);
+        var guest=new ServiceRequestController(service,dining);
+        var floor=new FloorServiceImpl(new FloorDao(jdbc),access,features,events);
+        var billing=new CheckoutServiceImpl(new CheckoutDao(jdbc),
+                new VisitBillingAccess(access,new StaffBillingDao(jdbc),features),access,features,events);
+        String token=session(visit,true,false);
+        UUID previous=UUID.randomUUID(), oldRequest=UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO table_visits(id,tenant_id,branch_id,table_id,bill_number,status,closed_at)
+                VALUES(?,?,?,?,?,'CLOSED',now())
+                """,previous,tenant,branch,table,previous.toString());
+        jdbc.update("""
+                INSERT INTO service_requests(id,tenant_id,branch_id,table_id,visit_id,request_type)
+                VALUES(?,?,?,?,?,'CUTLERY')
+                """,oldRequest,tenant,branch,table,previous);
+
+        UUID request=tx.execute(s->guest.create(qr,new CreateRequest("WATER","Two glasses"),token)).data().id();
+        assertEquals(request,service.staffList(tenant,branch,waiter).getFirst().id());
+        assertEquals(1,floor.snapshot(tenant,branch,waiter).tables().stream()
+                .filter(t->t.tableId().equals(table)).findFirst().orElseThrow().requests());
+        assertEquals(request,floor.detail(tenant,branch,table,waiter).requests().getFirst().id());
+        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,
+                ()->service.staffList(tenant,otherBranch,waiter)).getStatusCode());
+        for(String target:java.util.List.of("ON_THE_WAY","COMPLETED")){
+            for(int attempt=0;attempt<2;attempt++){
+                assertEquals(target,tx.execute(s->service.update(tenant,request,branch,new UpdateRequest(target),waiter)).status());
+            }
+        }
+        assertTrue(service.staffList(tenant,branch,waiter).isEmpty());
+
+        UUID order=round("Waiter 1",ROUND_ONE,"Dosa",token);
+        jdbc.update("UPDATE restaurant_orders SET status='READY' WHERE id=?",order);
+        assertEquals(1,floor.detail(tenant,branch,table,waiter).table().ready());
+        var served=new UpdateOrderStatusRequest(branch,"SERVED");
+        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,
+                ()->tx.execute(s->orders.updateStatus(tenant,order,served,kitchen))).getStatusCode());
+        assertEquals("SERVED",tx.execute(s->orders.updateStatus(tenant,order,served,waiter)).status());
+        assertEquals("SERVED",tx.execute(s->orders.updateStatus(tenant,order,served,waiter)).status());
+        assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM restaurant_order_service_events WHERE order_id=? AND event_type='WAITER_CONFIRMED_SERVED'",Integer.class,order));
+        assertEquals(1,floor.detail(tenant,branch,table,waiter).table().served());
+
+        UUID cleaning=tx.execute(s->guest.create(qr,new CreateRequest("CLEANING",null),token)).data().id();
+        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,()->tx.execute(s->
+                floor.action(tenant,table,new FloorAction(branch,"COMPLETE_CLEANING",visit,null),waiter))).getStatusCode());
+        billingReady(billing,cashier);
+        assertEquals("PAID",floor.detail(tenant,branch,table,waiter).table().visitStatus());
+        jdbc.update("UPDATE table_visits SET floor_grace_until=NOW()-INTERVAL '1 second' WHERE id=?",visit);
+        assertNotNull(tx.execute(s->floor.action(tenant,table,new FloorAction(branch,"START_CLEANING",visit,null),waiter)).cleaningStartedAt());
+        assertNull(tx.execute(s->floor.action(tenant,table,new FloorAction(branch,"COMPLETE_CLEANING",visit,null),waiter)).visitId());
+        assertTrue(floor.detail(tenant,branch,table,waiter).requests().isEmpty());
+        assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM service_requests WHERE id=?",String.class,cleaning));
+        assertEquals("REQUESTED",jdbc.queryForObject("SELECT status FROM service_requests WHERE id=?",String.class,oldRequest));
+        verify(events,times(5)).publishServiceRequestAfterCommit(any());
+    }
+
+    private void billingReady(CheckoutServiceImpl billing,UsernamePasswordAuthenticationToken cashier) {
+        tx.execute(s->billing.change(tenant,branch,visit,true,cashier));
+        tx.execute(s->billing.confirm(tenant,visit,new Confirm(branch,UUID.randomUUID(),ROUND_ONE,"CASH",null),cashier));
+    }
+
     private void seed() {
         UUID category=UUID.randomUUID();
         jdbc.update("INSERT INTO tenants(id,name,slug,subdomain) VALUES(?,'Fixture',?,?)",tenant,tenant.toString(),tenant.toString());
@@ -261,7 +341,8 @@ class SharedVisitBillPostgresTest {
         jdbc.update("""
                 INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions
                 WHERE permission_key='payments:read' OR (? AND permission_key IN ('orders:read','kitchen:operate'))
-                """,roleId,"KITCHEN".equals(role));
+                   OR (? AND permission_key IN ('orders:read','orders:manage','floor:read','floor:manage'))
+                """,roleId,"KITCHEN".equals(role),"WAITER".equals(role));
         jdbc.update("INSERT INTO user_roles(tenant_id,tenant_user_id,role_id,branch_id) VALUES(?,?,?,?)",tenant,membership,roleId,scope);
         return new UsernamePasswordAuthenticationToken(id,null);
     }

@@ -76,8 +76,12 @@ public class ServiceRequestServiceImpl implements ServiceRequestService {
   features.require(tenantId,"SERVICE_REQUESTS");
   if(!List.of("ON_THE_WAY","COMPLETED").contains(request.status()))
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid status transition");
-  if(dao.update(requestId,tenantId,branchId,request.status(),staff)==0)
-   throw new ResponseStatusException(HttpStatus.CONFLICT,"Request status has changed");
+  int changed=dao.update(requestId,tenantId,branchId,request.status(),staff);
+  if(changed==0){
+   return dao.find(requestId,tenantId,branchId).stream()
+    .filter(current->request.status().equals(current.status())).findFirst()
+    .orElseThrow(()->new ResponseStatusException(HttpStatus.CONFLICT,"Request status has changed"));
+  }
   ServiceRequest result=getOne(requestId,tenantId,branchId);
   events.publishServiceRequestAfterCommit(serviceEvent("SERVICE_REQUEST_UPDATED",tenantId,branchId,requestId,dao.requestTable(requestId,tenantId,branchId).getFirst()));
   return result;

@@ -69,8 +69,12 @@ public class OrderQueryServiceImpl implements OrderQueryService {
   String status=request.status().trim().toUpperCase(Locale.ROOT);
   if(!List.of("ACCEPTED","PREPARING","READY","SERVED","CANCELLED").contains(status))
    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unsupported order status.");
-  UUID table=dao.updateStatusReturningTable(tenantId,request.branchId(),orderId,status)
-   .orElseThrow(()->new ResponseStatusException(HttpStatus.CONFLICT,"Order status changed or this transition is not allowed."));
+  var updatedTable=dao.updateStatusReturningTable(tenantId,request.branchId(),orderId,status);
+  if(updatedTable.isEmpty()){
+   if("SERVED".equals(status)&&dao.isServed(tenantId,request.branchId(),orderId))return new OrderStatusUpdated(orderId,status);
+   throw new ResponseStatusException(HttpStatus.CONFLICT,"Order status changed or this transition is not allowed.");
+  }
+  UUID table=updatedTable.get();
   if("SERVED".equals(status)){
    UUID actorId=(UUID)auth.getPrincipal();
    dao.recordServed(tenantId,request.branchId(),orderId,actorId);

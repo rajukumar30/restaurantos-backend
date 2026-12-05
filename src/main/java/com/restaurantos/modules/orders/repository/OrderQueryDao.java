@@ -87,6 +87,11 @@ public class OrderQueryDao {
    WHERE tenant_id=? AND branch_id=? AND id=? AND status=?
    """ + OrderStatusGuard.MUTABLE + " RETURNING table_id",(rs,row)->rs.getObject(1,UUID.class),status,tenantId,branchId,orderId,switch(status){case "ACCEPTED"->"NEW";case "PREPARING"->"ACCEPTED";case "READY"->"PREPARING";case "SERVED"->"READY";case "CANCELLED"->"NEW";default->"__INVALID__";}).stream().findFirst();
  }
+ public boolean isServed(UUID tenant,UUID branch,UUID order){
+  return Boolean.TRUE.equals(jdbc.queryForObject("""
+   SELECT EXISTS(SELECT 1 FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND id=? AND status='SERVED')
+   """,Boolean.class,tenant,branch,order));
+ }
  public void recordServed(UUID tenantId,UUID branchId,UUID orderId,UUID actorId){
   jdbc.update("""
    INSERT INTO restaurant_order_service_events(tenant_id,branch_id,order_id,actor_id,event_type)

@@ -231,3 +231,10 @@ Verify a paid table visit and a paid pickup order can each create, download and 
 Run two kitchen displays for the same branch. Place several table-service tickets with different items and preparation notes. Disconnect the second display while accepting and preparing tickets on the first. Reconnect the second and confirm that both displays show the same tickets, notes and latest statuses.
 
 Repeat a stage update. Confirm the ticket stays at the requested stage and no second update event is emitted. In kitchen-managed mode, repeat the handoff and check that kitchen history retains the items and notes with one handoff event. In waiter-confirmed mode, complete the order from the waiter workspace. Repeat the ready action on a paid pickup item and confirm it remains ready for collection.
+
+### Waiter handoff and table reset
+
+1. Seat a test table and create a guest service request. Verify it appears under **Active orders** for the assigned branch. Accept and complete it, then repeat each request and check that no duplicate update is recorded.
+2. Mark the order ready from the kitchen and served from the waiter queue. Verify the Live Floor shows dining and that a simultaneous bill request does not hide ready food.
+3. Confirm the test bill with the cashier. After the grace period, start and complete cleaning. Verify the table becomes available and pending service requests are cleared from the waiter queue.
+4. Seat the next party at the same table and confirm that earlier requests are absent. Repeat with staff from another branch and confirm that the original table is unavailable to them.
