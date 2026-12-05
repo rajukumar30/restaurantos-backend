@@ -26,7 +26,12 @@ public final class OrderDto {
     public record PublicOrderStatus(String orderNumber, String status, BigDecimal totalAmount, java.time.Instant createdAt) {}
     public record OrderSummary(UUID id, String orderNumber, String tableName, String status,
                                BigDecimal totalAmount, int lineCount, int itemCount, String itemsSummary,
-                               java.time.Instant createdAt) {}
+                               java.time.Instant createdAt, String notes) {
+        public OrderSummary(UUID id, String orderNumber, String tableName, String status, BigDecimal totalAmount,
+                            int lineCount, int itemCount, String itemsSummary, java.time.Instant createdAt) {
+            this(id,orderNumber,tableName,status,totalAmount,lineCount,itemCount,itemsSummary,createdAt,null);
+        }
+    }
     public record OrderStatusUpdated(UUID orderId, String status) {}
 
  public record OrderWorkspaceQuery(UUID branchId,java.time.LocalDate date,String mode,String status,String search,int page,int size){}

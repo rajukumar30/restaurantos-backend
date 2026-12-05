@@ -312,6 +312,13 @@ class PickupDao {
                 """, next, item, tenant, branch, expected) == 1;
     }
 
+    boolean itemHasStatus(UUID tenant, UUID branch, UUID item, String status) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM pickup_items i JOIN pickup_orders o ON o.id=i.order_id
+                    WHERE o.tenant_id=? AND o.branch_id=? AND i.id=? AND i.status=? AND o.paid_at IS NOT NULL)
+                """, Boolean.class, tenant, branch, item, status));
+    }
+
     private Contact readContact(ResultSet rs, UUID tenant, UUID branch) throws SQLException {
         String stored = rs.getString("guest_contact_ciphertext");
         if (stored != null) return encryption.decrypt(tenant, branch, rs.getObject("id", UUID.class), stored);

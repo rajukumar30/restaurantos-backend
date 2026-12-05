@@ -7,6 +7,10 @@ import com.restaurantos.modules.orders.CheckoutController;
 import com.restaurantos.modules.orders.dto.CheckoutDto.*;
 import com.restaurantos.modules.orders.repository.BillReceiptDao;
 import com.restaurantos.modules.orders.repository.CheckoutDao;
+import com.restaurantos.modules.orders.repository.OrderQueryDao;
+import com.restaurantos.modules.staff.dto.StaffOperationsDto.KitchenStatusRequest;
+import com.restaurantos.modules.staff.repository.StaffOperationsDao;
+import com.restaurantos.modules.staff.service.impl.StaffOperationsServiceImpl;
 import com.restaurantos.modules.orders.service.VisitBillingAccess;
 import com.restaurantos.modules.platform.TenantFeatureAccess;
 import com.restaurantos.modules.realtime.service.RealtimeEventPublisher;
@@ -23,6 +27,7 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -36,7 +41,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.*;
 
 @EnabledIfEnvironmentVariable(named = "ORVILO_TEST_DATABASE", matches = "jdbc:postgresql://(localhost|127[.]0[.]1):[0-9]+/isolated")
 class SharedVisitBillPostgresTest {
@@ -161,6 +166,56 @@ class SharedVisitBillPostgresTest {
                 () -> receipts.download(replaced)).getStatusCode());
     }
 
+    @Test
+    void kitchenSnapshotsKeepItemsAndNotesAndRepeatedHandoffsHaveOneSideEffect() throws Exception {
+        seed();
+        var features=mock(TenantFeatureAccess.class);
+        var access=new TenantAccessService(new TenantAccessDao(jdbc));
+        var events=mock(RealtimeEventPublisher.class);
+        var kitchenOps=new StaffOperationsServiceImpl(new StaffOperationsDao(jdbc),access,features,events);
+        var kitchen=staff("KITCHEN",branch);
+        var reader=new OrderQueryServiceImpl(new OrderQueryDao(jdbc),access,features,events);
+        UUID order=round("Kitchen 1",ROUND_ONE,"Dosa",session(visit,true,false));
+        String notes="No onions. Serve sauce separately.";
+        jdbc.update("UPDATE restaurant_orders SET status='NEW',notes=? WHERE id=?",notes,order);
+        jdbc.update("""
+                INSERT INTO restaurant_branch_service_settings(tenant_id,branch_id,service_mode)
+                VALUES(?,?,'KITCHEN_MANAGED')
+                """,tenant,branch);
+        var incoming=reader.listLive(tenant,branch,kitchen).getFirst();
+        assertEquals("NEW",incoming.status());
+        assertEquals(notes,incoming.notes());
+        assertEquals("Dosa × 1",incoming.itemsSummary());
+
+        for (String status : java.util.List.of("ACCEPTED","PREPARING","READY")) {
+            var request=new KitchenStatusRequest(branch,status);
+            assertEquals(status,tx.execute(s->kitchenOps.kitchenStatus(tenant,order,request,kitchen)).get("status"));
+            assertEquals(status,tx.execute(s->kitchenOps.kitchenStatus(tenant,order,request,kitchen)).get("status"));
+            var snapshot=reader.listLive(tenant,branch,kitchen).getFirst();
+            assertEquals(status,snapshot.status());
+            assertEquals(notes,snapshot.notes());
+            assertEquals(incoming.itemsSummary(),snapshot.itemsSummary());
+        }
+        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,
+                ()->tx.execute(s->kitchenOps.kitchenStatus(tenant,order,new KitchenStatusRequest(branch,"ACCEPTED"),kitchen))).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,
+                ()->tx.execute(s->kitchenOps.kitchenServed(tenant,order,new KitchenStatusRequest(otherBranch,"SERVED"),kitchen))).getStatusCode());
+        var handoff=new KitchenStatusRequest(branch,"SERVED");
+        assertEquals("SERVED",tx.execute(s->kitchenOps.kitchenServed(tenant,order,handoff,kitchen)).get("status"));
+        assertEquals("SERVED",tx.execute(s->kitchenOps.kitchenServed(tenant,order,handoff,kitchen)).get("status"));
+        assertEquals(1,jdbc.queryForObject(
+                "SELECT count(*) FROM restaurant_order_service_events WHERE order_id=? AND event_type='KITCHEN_HANDOFF_SERVED'",
+                Integer.class,order));
+        verify(events,times(4)).publishAfterCommit(any());
+
+        var history=reader.list(tenant,branch,kitchen).getFirst();
+        assertEquals("SERVED",history.status());
+        assertEquals(notes,history.notes());
+        assertEquals(incoming.itemsSummary(),history.itemsSummary());
+        var recovered=new OrderQueryServiceImpl(new OrderQueryDao(jdbc),access,features,events);
+        assertEquals(history,recovered.listLive(tenant,branch,kitchen).getFirst());
+    }
+
     private void seed() {
         UUID category=UUID.randomUUID();
         jdbc.update("INSERT INTO tenants(id,name,slug,subdomain) VALUES(?,'Fixture',?,?)",tenant,tenant.toString(),tenant.toString());
@@ -203,7 +258,10 @@ class SharedVisitBillPostgresTest {
         jdbc.update("INSERT INTO tenant_users(id,tenant_id,user_id) VALUES(?,?,?)",membership,tenant,id);
         if(scope!=null)jdbc.update("INSERT INTO branch_users(tenant_id,branch_id,tenant_user_id) VALUES(?,?,?)",tenant,scope,membership);
         jdbc.update("INSERT INTO roles(id,tenant_id,role_key,display_name) VALUES(?,?,?,?)",roleId,tenant,role,role);
-        jdbc.update("INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions WHERE permission_key='payments:read'",roleId);
+        jdbc.update("""
+                INSERT INTO role_permissions(role_id,permission_id) SELECT ?,id FROM permissions
+                WHERE permission_key='payments:read' OR (? AND permission_key IN ('orders:read','kitchen:operate'))
+                """,roleId,"KITCHEN".equals(role));
         jdbc.update("INSERT INTO user_roles(tenant_id,tenant_user_id,role_id,branch_id) VALUES(?,?,?,?)",tenant,membership,roleId,scope);
         return new UsernamePasswordAuthenticationToken(id,null);
     }

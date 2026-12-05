@@ -286,8 +286,11 @@ class PickupPostgresTest {
         assertThrows(ResponseStatusException.class, () -> service.advance(tenant, branch, readyItem, "COLLECTED", auth));
         assertThrows(ResponseStatusException.class, () -> service.advance(UUID.randomUUID(), branch, readyItem, "READY", auth));
         service.advance(tenant, branch, readyItem, "READY", auth);
+        service.advance(tenant, branch, readyItem, "READY", auth);
         assertEquals(List.of(paid.pickupNumber()), service.board(branch));
         service.advance(tenant, branch, readyItem, "COLLECTED", auth);
+        service.advance(tenant, branch, readyItem, "COLLECTED", auth);
+        assertThrows(ResponseStatusException.class, () -> service.advance(tenant, branch, readyItem, "READY", auth));
         assertTrue(service.board(branch).isEmpty());
         assertEquals(List.of("COLLECTED", "PREPARING"), service.track(branch, token).items().stream().map(Item::status).toList());
         service.advance(tenant, branch, slowItem, "READY", auth);

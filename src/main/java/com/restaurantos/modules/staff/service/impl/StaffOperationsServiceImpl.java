@@ -48,10 +48,12 @@ public class StaffOperationsServiceImpl implements StaffOperationsService {
   features.require(tenantId,"KITCHEN_DISPLAY");
   if(!"KITCHEN_MANAGED".equals(dao.mode(tenantId,request.branchId())))
    throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Kitchen handoff is not enabled for this branch");
-  if(dao.updateStatus(tenantId,request.branchId(),orderId,"SERVED","READY")==0)
+  if(dao.updateStatus(tenantId,request.branchId(),orderId,"SERVED","READY")>0){
+   dao.recordKitchenHandoff(tenantId,request.branchId(),orderId,userId);
+   events.publishAfterCommit(RealtimeEvent.orderChanged("ORDER_STATUS_CHANGED",tenantId,request.branchId(),orderId));
+  }else if(!dao.hasStatus(tenantId,request.branchId(),orderId,"SERVED")){
    throw new ResponseStatusException(HttpStatus.CONFLICT,"Order must be READY before kitchen handoff");
-  dao.recordKitchenHandoff(tenantId,request.branchId(),orderId,userId);
-  events.publishAfterCommit(RealtimeEvent.orderChanged("ORDER_STATUS_CHANGED",tenantId,request.branchId(),orderId));
+  }
   return Map.of("orderId",orderId,"status","SERVED");
  }
  @Transactional
@@ -66,9 +68,11 @@ public class StaffOperationsServiceImpl implements StaffOperationsService {
    case "READY"->"PREPARING";
    default->throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid kitchen transition");
   };
-  if(dao.updateStatus(tenantId,request.branchId(),orderId,target,from)==0)
+  if(dao.updateStatus(tenantId,request.branchId(),orderId,target,from)>0){
+   events.publishAfterCommit(RealtimeEvent.orderChanged("KITCHEN_STATUS_CHANGED",tenantId,request.branchId(),orderId));
+  }else if(!dao.hasStatus(tenantId,request.branchId(),orderId,target)){
    throw new ResponseStatusException(HttpStatus.CONFLICT,"Order was updated or is not in the expected state");
-  events.publishAfterCommit(RealtimeEvent.orderChanged("KITCHEN_STATUS_CHANGED",tenantId,request.branchId(),orderId));
+  }
   return Map.of("orderId",orderId,"status",target);
  }
 }

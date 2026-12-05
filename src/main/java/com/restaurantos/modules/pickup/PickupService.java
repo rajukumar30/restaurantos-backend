@@ -348,7 +348,7 @@ public class PickupService {
             case "COLLECTED" -> "READY";
             default -> throw error(HttpStatus.BAD_REQUEST, "Invalid pickup status.");
         };
-        if (!dao.advance(tenant, branch, item, expected, next)) {
+        if (!dao.advance(tenant, branch, item, expected, next) && !dao.itemHasStatus(tenant, branch, item, next)) {
             throw error(HttpStatus.CONFLICT, "This item changed. Refresh the pickup queue.");
         }
     }

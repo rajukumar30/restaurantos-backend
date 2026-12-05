@@ -225,3 +225,9 @@ A preview uses no coupon capacity. Starting payment reserves a use. A confirmed 
 Use the HTTPS API origin for `restaurantos.receipts.public-base-url`. Optionally set `restaurantos.receipts.ttl-hours` (default 48, supported range 1–168). A receipt link is private and can be opened by anyone it is shared with until it expires. A new staff-issued link replaces existing links for the same table bill.
 
 Verify a paid table visit and a paid pickup order can each create, download and share a receipt. Verify pickup feedback becomes available after collection. Send two reviews using a valid link and confirm only the first appears. Expire the link and confirm both receipt download and feedback are rejected. Exercise the device share menu and WhatsApp with a test recipient before rollout.
+
+### Kitchen queue recovery
+
+Run two kitchen displays for the same branch. Place several table-service tickets with different items and preparation notes. Disconnect the second display while accepting and preparing tickets on the first. Reconnect the second and confirm that both displays show the same tickets, notes and latest statuses.
+
+Repeat a stage update. Confirm the ticket stays at the requested stage and no second update event is emitted. In kitchen-managed mode, repeat the handoff and check that kitchen history retains the items and notes with one handoff event. In waiter-confirmed mode, complete the order from the waiter workspace. Repeat the ready action on a paid pickup item and confirm it remains ready for collection.
