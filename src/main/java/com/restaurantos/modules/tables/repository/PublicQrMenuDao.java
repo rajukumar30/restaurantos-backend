@@ -18,11 +18,12 @@ public class PublicQrMenuDao {
         List<ResolvedTable> matches = jdbc.query("""
                 SELECT rt.id AS table_id, rt.display_name AS table_name,
                        b.id AS branch_id, b.name AS branch_name, t.name AS restaurant_name,
-                       rt.tenant_id, %s
+                       rt.tenant_id, COALESCE(cs.pay_before_preparation,FALSE) AS pay_before_preparation, %s
                 FROM restaurant_tables rt
                 JOIN branches b ON b.id = rt.branch_id AND b.tenant_id = rt.tenant_id
                 JOIN tenants t ON t.id = rt.tenant_id
                 LEFT JOIN restaurant_guest_branding gb ON gb.tenant_id = rt.tenant_id
+                LEFT JOIN branch_checkout_settings cs ON cs.tenant_id=rt.tenant_id AND cs.branch_id=rt.branch_id
                 WHERE rt.qr_token = ? AND rt.is_active = TRUE
                   AND b.status = 'ACTIVE' AND t.status = 'ACTIVE' AND t.service_type='TABLE_SERVICE'
                 """.formatted(BrandingDao.COLUMNS), (rs, row) -> {
@@ -30,7 +31,7 @@ public class PublicQrMenuDao {
                 return new ResolvedTable(rs.getObject("tenant_id",UUID.class),new PublicMenu(
                 rs.getObject("table_id", UUID.class), rs.getString("table_name"),
                 rs.getObject("branch_id", UUID.class), rs.getString("branch_name"),
-                branding.displayName(), List.of(), branding.slogan(), branding.logoUrl(), branding.bannerUrl(), branding.theme(),branding));}, qrToken);
+                branding.displayName(), List.of(), branding.slogan(), branding.logoUrl(), branding.bannerUrl(), branding.theme(),branding,rs.getBoolean("pay_before_preparation")));}, qrToken);
         if (matches.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "This table QR code is invalid or inactive.");
         }
@@ -65,7 +66,7 @@ public class PublicQrMenuDao {
         }, tenantId);
         return new PublicMenu(
                 table.tableId(), table.tableName(), table.branchId(), table.branchName(),
-                table.restaurantName(), categories, table.slogan(), table.logoUrl(), table.bannerUrl(), table.theme(),table.branding());
+                table.restaurantName(), categories, table.slogan(), table.logoUrl(), table.bannerUrl(), table.theme(),table.branding(),table.payBeforePreparation());
     }
 
 }

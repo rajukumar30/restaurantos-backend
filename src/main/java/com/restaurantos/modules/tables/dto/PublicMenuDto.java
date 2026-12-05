@@ -7,8 +7,8 @@ public final class PublicMenuDto {
  private PublicMenuDto(){}
 
     public record PublicMenu(UUID tableId, String tableName, UUID branchId, String branchName,
-                             String restaurantName, List<PublicCategory> categories, String slogan, String logoUrl, String bannerUrl, String theme, BrandingSettings branding) {
- public PublicMenu(UUID tableId,String tableName,UUID branchId,String branchName,String restaurantName,List<PublicCategory> categories,String slogan,String logoUrl,String bannerUrl,String theme){this(tableId,tableName,branchId,branchName,restaurantName,categories,slogan,logoUrl,bannerUrl,theme,BrandingSettings.legacy(restaurantName,slogan,logoUrl,bannerUrl,theme));}
+                             String restaurantName, List<PublicCategory> categories, String slogan, String logoUrl, String bannerUrl, String theme, BrandingSettings branding, boolean payBeforePreparation) {
+ public PublicMenu(UUID tableId,String tableName,UUID branchId,String branchName,String restaurantName,List<PublicCategory> categories,String slogan,String logoUrl,String bannerUrl,String theme){this(tableId,tableName,branchId,branchName,restaurantName,categories,slogan,logoUrl,bannerUrl,theme,BrandingSettings.legacy(restaurantName,slogan,logoUrl,bannerUrl,theme),false);}
  }
     public record PublicCategory(UUID id, String name, List<PublicItem> items) {}
     public record PublicItem(UUID id, String name, String description, java.math.BigDecimal price,

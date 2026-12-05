@@ -98,6 +98,7 @@ class OrderPlacementServiceImplTest {
   QrTable table=new QrTable(tableId,tenant,branch,"Table 1");
   when(dao.findActiveTable("qr")).thenReturn(List.of(table));
   when(dao.findAvailableItems(tenant,branch,Map.of(item,2))).thenReturn(List.of(new ValidatedOrderLine(item,"Tea",new BigDecimal("30"),2)));
+  when(dao.createOrder(any(),any(),eq(table),any(),any(),nullable(String.class),nullable(String.class),any(),nullable(String.class),nullable(String.class))).thenReturn("NEW");
   OrderReceipt receipt=service.place("qr",request(List.of(new OrderLineRequest(item,2))),null);
   assertEquals(new BigDecimal("60"),receipt.totalAmount());
   assertEquals("NEW",receipt.status());

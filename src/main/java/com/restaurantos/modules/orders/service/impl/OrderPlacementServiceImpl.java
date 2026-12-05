@@ -88,7 +88,11 @@ public class OrderPlacementServiceImpl implements OrderPlacementService {
   String orderNumber="R"+(reservedId==null?UUID.randomUUID():reservedId).toString().replace("-","").substring(0,9).toUpperCase(Locale.ROOT);
   String notes=request.notes()==null||request.notes().isBlank()?null:request.notes().trim();
   String status=dao.createOrder(orderId,orderNumber,table,visitId,request.customerName().trim(),request.customerPhone(),notes,total,idempotencyKey,requestHash);
-  if(request.couponCode()!=null)dao.requestCoupon(table,orderId,request.couponCode());
+  if(request.couponCode()!=null){
+   if("AWAITING_PAYMENT".equals(status))
+    throw new ResponseStatusException(HttpStatus.CONFLICT,"Coupons are unavailable for pay-before-preparation orders. Review the updated cart.");
+   dao.requestCoupon(table,orderId,request.couponCode());
+  }
   dao.createOrderItems(table.tenantId(),orderId,lines);
   var payload=Map.of("tableId",table.tableId().toString());
   if("AWAITING_PAYMENT".equals(status)){
