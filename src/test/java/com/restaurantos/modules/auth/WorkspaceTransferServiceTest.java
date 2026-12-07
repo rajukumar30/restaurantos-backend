@@ -2,7 +2,6 @@ package com.restaurantos.modules.auth;
 
 import com.restaurantos.modules.auth.repository.WorkspaceTransferDao;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
@@ -34,7 +33,7 @@ class WorkspaceTransferServiceTest {
     @Test void redemptionRequiresExactOriginAndCorrectVerifier() {
         String code = "b".repeat(43);
         when(dao.consume(WorkspaceTransferService.hashCode(code), origin,
-                WorkspaceTransferService.challenge(verifier)))
+                WorkspaceTransferService.challenge(verifier), tenant))
             .thenReturn(Optional.of(new WorkspaceTransferDao.Grant(user, sessionId, tenant)))
             .thenReturn(Optional.empty());
         assertThrows(ResponseStatusException.class, () -> service.redeem(code, verifier,

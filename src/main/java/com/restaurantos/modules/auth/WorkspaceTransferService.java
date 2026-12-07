@@ -69,9 +69,8 @@ public class WorkspaceTransferService {
                                               UUID tenantId, String destinationLabel) {
         String expected = destinationOrigin(tenantId, destinationLabel);
         if (!validProof(code) || !validProof(verifier) || !expected.equals(actualOrigin)) throw invalid();
-        WorkspaceTransferDao.Grant grant = dao.consume(hashCode(code), expected, challenge(verifier))
+        WorkspaceTransferDao.Grant grant = dao.consume(hashCode(code), expected, challenge(verifier), tenantId)
                 .orElseThrow(WorkspaceTransferService::invalid);
-        if (!java.util.Objects.equals(tenantId, grant.tenantId())) throw invalid();
         return grant;
     }
 

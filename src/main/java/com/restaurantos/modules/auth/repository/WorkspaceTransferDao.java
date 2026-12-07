@@ -28,17 +28,18 @@ public class WorkspaceTransferDao {
     }
 
     /** PostgreSQL row locking makes concurrent redemption a single-winner operation. */
-    public Optional<Grant> consume(String codeHash, String destinationOrigin, String challenge) {
+    public Optional<Grant> consume(String codeHash, String destinationOrigin, String challenge, UUID tenantId) {
         return jdbc.query("""
             DELETE FROM workspace_transfer_codes AS c
             WHERE c.code_hash = ? AND c.destination_origin = ? AND c.proof_challenge = ?
+              AND c.tenant_id IS NOT DISTINCT FROM CAST(? AS uuid)
               AND c.expires_at > CURRENT_TIMESTAMP
               AND EXISTS (SELECT 1 FROM app_users u WHERE u.id = c.user_id AND u.status = 'ACTIVE')
               AND NOT EXISTS (SELECT 1 FROM revoked_workspace_sessions r WHERE r.session_id = c.source_session_id)
             RETURNING c.user_id, c.source_session_id, c.tenant_id
             """, (rs, i) -> new Grant(rs.getObject("user_id", UUID.class),
                 rs.getObject("source_session_id", UUID.class), rs.getObject("tenant_id", UUID.class)),
-            codeHash, destinationOrigin, challenge).stream().findFirst();
+            codeHash, destinationOrigin, challenge, tenantId).stream().findFirst();
     }
 
     public void deleteExpired() {
