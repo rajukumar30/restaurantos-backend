@@ -18,7 +18,7 @@ public class RestaurantOnboardingDao {
         return count != null && count > 0;
     }
     public boolean emailExists(String email) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM app_users WHERE lower(email)=lower(?)", Integer.class, email);
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM app_users WHERE lower(btrim(email))=lower(btrim(?))", Integer.class, email);
         return count != null && count > 0;
     }
     public void insertTenant(UUID tenantId, String name, String slug, String subdomain) {

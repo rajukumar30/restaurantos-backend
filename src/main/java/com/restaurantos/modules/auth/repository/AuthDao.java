@@ -12,7 +12,7 @@ public class AuthDao {
  private final JdbcTemplate jdbc;
  public AuthDao(JdbcTemplate jdbc){this.jdbc=jdbc;}
  public List<AuthUser> findByEmail(String email){
-  return jdbc.query("SELECT id,name,email,password_hash,status FROM app_users WHERE lower(email)=lower(?)",
+  return jdbc.query("SELECT id,name,email,password_hash,status FROM app_users WHERE lower(btrim(email))=lower(btrim(?))",
    (rs,i)->new AuthUser(rs.getObject("id",UUID.class),rs.getString("name"),rs.getString("email"),rs.getString("password_hash"),rs.getString("status")),email);
  }
  public boolean isPlatformAdmin(UUID userId){

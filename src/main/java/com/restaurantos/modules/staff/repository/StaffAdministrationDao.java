@@ -36,7 +36,7 @@ public class StaffAdministrationDao {
             branchId, tenantId, branchId, branchId, tenantWide, branchId);
     }
     public boolean emailExists(String email) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM app_users WHERE lower(email)=lower(?)",
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM app_users WHERE lower(btrim(email))=lower(btrim(?))",
             Integer.class, email);
         return count != null && count > 0;
     }

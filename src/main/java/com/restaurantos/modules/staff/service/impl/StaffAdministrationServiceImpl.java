@@ -6,6 +6,7 @@ import com.restaurantos.modules.staff.dto.StaffAdminDto.*;
 import com.restaurantos.modules.staff.repository.StaffAdministrationDao;
 import com.restaurantos.modules.staff.service.StaffAdministrationService;
 import org.springframework.http.HttpStatus;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -42,15 +43,19 @@ public class StaffAdministrationServiceImpl implements StaffAdministrationServic
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a tenant owner can assign the manager role.");
         }
         subscriptions.lockTenant(tenantId);
-        if (dao.emailExists(req.email())) {
+        if (dao.emailExists(req.email().trim())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "This email already has an account. Multi-tenant staff invitations are not enabled yet.");
         }
         requireFreeSeat(tenantId);
         UUID userId = UUID.randomUUID(), tenantUserId = UUID.randomUUID(), branchUserId = UUID.randomUUID();
         UUID roleId = ensureRole(tenantId, roleKey);
-        dao.createUser(userId, req.name().trim(), req.email().toLowerCase(Locale.ROOT),
-            req.phone(), encoder.encode(req.temporaryPassword()));
+        try {
+            dao.createUser(userId, req.name().trim(), req.email().trim().toLowerCase(Locale.ROOT),
+                req.phone(), encoder.encode(req.temporaryPassword()));
+        } catch (DuplicateKeyException duplicate) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This email already has an account.", duplicate);
+        }
         dao.createTenantUser(tenantUserId, tenantId, userId);
         dao.createBranchUser(branchUserId, tenantId, req.branchId(), tenantUserId);
         dao.assignRole(tenantId, tenantUserId, roleId, req.branchId());

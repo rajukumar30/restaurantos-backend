@@ -36,7 +36,7 @@ public class AuthServiceImpl implements AuthService {
   long start=System.nanoTime();
   List<AuthUser> users=dao.findByEmail(request.email());
   long userLookup=System.nanoTime();
-  if(users.isEmpty()||!"ACTIVE".equals(users.getFirst().status())||
+  if(users.size()!=1||!"ACTIVE".equals(users.getFirst().status())||
      !passwordEncoder.matches(request.password(),users.getFirst().passwordHash()))
    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Invalid email or password");
   long passwordVerified=System.nanoTime();
@@ -84,6 +84,7 @@ public class AuthServiceImpl implements AuthService {
  @Transactional
  public void logout(JwtService.Session session){
   dao.revokeSession(session.id(),session.expiresAt());
+  if(session.sourceId()!=null) dao.revokeSession(session.sourceId(),session.sourceExpiresAt());
  }
  private boolean allowedMembership(List<String> roleKeys,java.util.UUID tenantId){
   Set<String> roles=new java.util.HashSet<>(roleKeys.stream()

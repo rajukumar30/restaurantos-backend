@@ -23,7 +23,9 @@ public class JwtService {
     private final String audience;
     private final JwtParser parser;
 
-    public record Session(UUID id, Instant expiresAt) {}
+    public record Session(UUID id, Instant expiresAt, UUID sourceId, Instant sourceExpiresAt) {
+        public Session(UUID id, Instant expiresAt) { this(id, expiresAt, null, null); }
+    }
 
     public JwtService(@Value("${restaurantos.security.jwt-secret}") String secret,
                       @Value("${restaurantos.security.jwt-expiration-minutes:60}") long expirationMinutes,
@@ -83,6 +85,7 @@ public class JwtService {
                 .id(UUID.randomUUID().toString()).subject(userId.toString()).claim("email", email)
                 .claim("authorities", authorities).claim("workspaceKind", scope.platform() ? "PLATFORM" : "TENANT")
                 .claim("workspaceSource", source.id().toString())
+                .claim("workspaceSourceExpiry", source.expiresAt().getEpochSecond())
                 .issuedAt(Date.from(now)).expiration(Date.from(expires));
         if (scope.tenantId() != null) builder.claim("workspaceTenant", scope.tenantId().toString());
         if (scope.platform()) builder.claim("platformMfa", mfaEnrollmentId);
@@ -102,6 +105,12 @@ public class JwtService {
     }
 
     public static Session session(Claims claims) {
-        return new Session(UUID.fromString(claims.getId()), claims.getExpiration().toInstant());
+        Instant expiry = claims.getExpiration().toInstant();
+        String source = claims.get("workspaceSource", String.class);
+        if (source == null) return new Session(UUID.fromString(claims.getId()), expiry);
+        Number sourceExpiry = claims.get("workspaceSourceExpiry", Number.class);
+        Instant sourceEnd = sourceExpiry == null ? expiry : Instant.ofEpochSecond(sourceExpiry.longValue());
+        if (sourceEnd.isBefore(expiry)) throw new IllegalArgumentException("Invalid source lifetime");
+        return new Session(UUID.fromString(claims.getId()), expiry, UUID.fromString(source), sourceEnd);
     }
 }
