@@ -34,6 +34,10 @@ public class AuthDao {
    """,sessionId,Timestamp.from(expiresAt));
   jdbc.update("DELETE FROM revoked_workspace_sessions WHERE expires_at <= CURRENT_TIMESTAMP");
  }
+ public java.util.Optional<AuthUser> activeIdentity(UUID userId) {
+  return jdbc.query("SELECT id,name,email,password_hash,status FROM app_users WHERE id=? AND status='ACTIVE'",
+   (rs,i)->new AuthUser(rs.getObject("id",UUID.class),rs.getString("name"),rs.getString("email"),rs.getString("password_hash"),rs.getString("status")), userId).stream().findFirst();
+ }
  public boolean activeWorkspaceMembership(UUID userId, UUID tenantId) {
   return Boolean.TRUE.equals(jdbc.queryForObject("""
    SELECT EXISTS(SELECT 1 FROM tenant_users tu
@@ -54,7 +58,7 @@ public class AuthDao {
  public record MembershipWithRoles(TenantMembership membership, List<String> roleKeys) {}
  public List<MembershipWithRoles> activeMembershipsWithRoles(UUID userId){
   return jdbc.query("""
-   SELECT tu.tenant_id,t.name AS tenant_name,
+   SELECT tu.tenant_id,t.name AS tenant_name,t.subdomain,
           string_agg(DISTINCT r.display_name,', ' ORDER BY r.display_name) AS role_names,
           array_agg(DISTINCT r.role_key) FILTER (WHERE r.role_key IS NOT NULL) AS role_keys
    FROM tenant_users tu
@@ -62,17 +66,17 @@ public class AuthDao {
    LEFT JOIN user_roles ur ON ur.tenant_id=tu.tenant_id AND ur.tenant_user_id=tu.id
    LEFT JOIN roles r ON r.id=ur.role_id
    WHERE tu.user_id=? AND tu.status='ACTIVE'
-   GROUP BY tu.tenant_id,t.name ORDER BY t.name
+   GROUP BY tu.tenant_id,t.name,t.subdomain ORDER BY t.name
    """,(rs,i)->{
     java.sql.Array keys=rs.getArray("role_keys");
     List<String> roles=keys==null?List.of():java.util.Arrays.asList((String[])keys.getArray());
     if(keys!=null)keys.free();
-    return new MembershipWithRoles(new TenantMembership(rs.getObject("tenant_id",UUID.class),rs.getString("tenant_name"),rs.getString("role_names")),roles);
+    return new MembershipWithRoles(new TenantMembership(rs.getObject("tenant_id",UUID.class),rs.getString("tenant_name"),rs.getString("role_names"),rs.getString("subdomain")),roles);
    },userId);
  }
  public List<TenantMembership> activeMemberships(UUID userId){
   return jdbc.query("""
-   SELECT tu.tenant_id,t.name AS tenant_name,
+   SELECT tu.tenant_id,t.name AS tenant_name,t.subdomain,
           string_agg(DISTINCT r.display_name,', ' ORDER BY r.display_name) AS role_names
    FROM tenant_users tu
    JOIN app_users u ON u.id=tu.user_id AND u.status='ACTIVE'
@@ -80,7 +84,7 @@ public class AuthDao {
    LEFT JOIN user_roles ur ON ur.tenant_id=tu.tenant_id AND ur.tenant_user_id=tu.id
    LEFT JOIN roles r ON r.id=ur.role_id
    WHERE tu.user_id=? AND tu.status='ACTIVE'
-   GROUP BY tu.tenant_id,t.name ORDER BY t.name
-   """,(rs,i)->new TenantMembership(rs.getObject("tenant_id",UUID.class),rs.getString("tenant_name"),rs.getString("role_names")),userId);
+   GROUP BY tu.tenant_id,t.name,t.subdomain ORDER BY t.name
+   """,(rs,i)->new TenantMembership(rs.getObject("tenant_id",UUID.class),rs.getString("tenant_name"),rs.getString("role_names"),rs.getString("subdomain")),userId);
  }
 }

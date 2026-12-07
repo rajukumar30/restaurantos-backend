@@ -27,7 +27,7 @@ class WorkspaceTransferServiceTest {
         assertEquals(expiry, issued.expiresAt());
         assertFalse(issued.toString().contains(issued.code()));
         verify(dao).insert(eq(WorkspaceTransferService.hashCode(issued.code())), eq(user), eq(sessionId),
-                eq(tenant), eq(origin), eq(WorkspaceTransferService.challenge(verifier)), eq(expiry));
+                eq(tenant), eq(origin), eq(WorkspaceTransferService.challenge(verifier)), eq(expiry), eq(expiry), isNull());
     }
 
     @Test void redemptionRequiresExactOriginAndCorrectVerifier() {

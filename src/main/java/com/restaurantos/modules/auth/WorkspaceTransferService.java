@@ -48,6 +48,11 @@ public class WorkspaceTransferService {
 
     @Transactional
     public Issued issue(UUID userId, JwtService.Session source, UUID tenantId, String destinationLabel, String challenge) {
+        return issue(userId, source, tenantId, destinationLabel, challenge, null);
+    }
+
+    @Transactional
+    public Issued issue(UUID userId, JwtService.Session source, UUID tenantId, String destinationLabel, String challenge, String sourceMfa) {
         if (userId == null || source == null || !validProof(challenge))
             throw invalid();
         String origin = destinationOrigin(tenantId, destinationLabel);
@@ -59,7 +64,7 @@ public class WorkspaceTransferService {
         random.nextBytes(bytes);
         String code = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         dao.deleteExpired();
-        dao.insert(hashCode(code), userId, source.id(), tenantId, origin, challenge, expiresAt);
+        dao.insert(hashCode(code), userId, source.id(), tenantId, origin, challenge, expiresAt, source.expiresAt(), sourceMfa);
         return new Issued(code, expiresAt);
     }
 
