@@ -4,5 +4,6 @@ import com.restaurantos.modules.auth.dto.LoginResponse;
 import com.restaurantos.modules.auth.JwtService;
 public interface AuthService {
  LoginResponse login(LoginRequest request);
+ LoginResponse loginIdentity(LoginRequest request);
  void logout(JwtService.Session session);
 }

@@ -27,6 +27,10 @@ class WorkspaceScopeFilterTest {
         when(dao.activeWorkspaceMembership(user, tenant)).thenReturn(true);
         when(dao.activeWorkspaceMembership(user, other)).thenReturn(true);
         when(dao.roleKeys(user, tenant)).thenReturn(List.of("OWNER"));
+        String identity = jwt.issueIdentity(user, "staff@example.test", List.of("TENANT_USER"), null);
+        assertEquals(403, request(filter, identity, "/api/v1/tenants/" + tenant + "/orders"));
+        assertEquals(403, request(filter, identity, "/api/v1/platform/audit"));
+        assertEquals(200, request(filter, identity, "/api/v1/auth/workspace/issue"));
         assertEquals(200, request(filter, token, "/api/v1/tenants/" + tenant + "/orders"));
         assertEquals(403, request(filter, token, "/api/v1/tenants/" + other + "/orders"));
         assertEquals(403, request(filter, token, "/api/v1/platform/audit"));

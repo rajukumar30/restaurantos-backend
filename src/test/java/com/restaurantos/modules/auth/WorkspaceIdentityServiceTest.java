@@ -27,7 +27,7 @@ class WorkspaceIdentityServiceTest {
     private final WorkspaceTransferService transfers = mock(WorkspaceTransferService.class);
     private final WorkspaceIdentityService service = new WorkspaceIdentityService(transfers, jwt, auth, admins, mfa, features, true, "orvilo.byraju.in");
     private final UUID user = UUID.randomUUID(), tenant = UUID.randomUUID(), other = UUID.randomUUID();
-    private final String sourceToken = jwt.issue(user, "staff@example.test", List.of("TENANT_USER"));
+    private final String sourceToken = jwt.issueIdentity(user, "staff@example.test", List.of("TENANT_USER"), null);
     private final JwtService.Session source = JwtService.session(jwt.parse(sourceToken));
     private final String identity = "https://id.orvilo.byraju.in", origin = "https://mykit.orvilo.byraju.in";
     private final String proof = "a".repeat(43), code = "b".repeat(43);
@@ -53,6 +53,8 @@ class WorkspaceIdentityServiceTest {
         assertThrows(ResponseStatusException.class, () -> service.issue(a, "Bearer " + sourceToken, origin, tenant, "mykit", proof));
         assertThrows(ResponseStatusException.class, () -> service.issue(a, "Bearer " + sourceToken, identity, other, "mykit", proof));
         assertThrows(ResponseStatusException.class, () -> service.issue(a, "Bearer " + sourceToken, identity, tenant, "other", proof));
+        String legacy = jwt.issue(user, "staff@example.test", List.of("TENANT_USER"));
+        assertThrows(ResponseStatusException.class, () -> service.issue(authentication(JwtService.session(jwt.parse(legacy))), "Bearer " + legacy, identity, tenant, "mykit", proof));
         assertSame(issued, service.issue(a, "Bearer " + sourceToken, identity, tenant, "mykit", proof));
         verify(transfers, times(1)).issue(user, source, tenant, "mykit", proof, null);
     }

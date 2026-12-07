@@ -125,6 +125,8 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
             }
             try {
                 var claims = jwt.parse(bearer.substring(7));
+                if (JwtService.identityOnly(claims))
+                    throw new SecurityException("Identity session cannot access realtime");
                 UUID userId = UUID.fromString(claims.getSubject());
                 JwtService.Session session = JwtService.session(claims);
                 var authorities = claims.get("authorities", List.class);

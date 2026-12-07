@@ -42,6 +42,11 @@ public class WorkspaceIdentityService {
         this.identityOrigin = "https://id." + domain.trim().toLowerCase(Locale.ROOT).replaceFirst("\\.$", "");
     }
 
+    public void requireIdentityOrigin(String origin) {
+        requireEnabled();
+        if (!identityOrigin.equals(origin)) throw denied();
+    }
+
     public WorkspaceTransferService.Issued issue(Authentication authentication, String authorization,
                                                  String origin, UUID tenantId, String label, String challenge) {
         requireEnabled();
@@ -52,7 +57,7 @@ public class WorkspaceIdentityService {
         var claims = jwt.parse(authorization.substring(7));
         var source = JwtService.session(claims);
         if (!userId.toString().equals(claims.getSubject()) || !source.id().equals(authenticatedSession.id()) ||
-                WorkspaceScope.from(claims) != null || auth.revokedSession(source.id())) throw denied();
+                !JwtService.identityOnly(claims) || WorkspaceScope.from(claims) != null || auth.revokedSession(source.id())) throw denied();
         String enrollment = null;
         if (tenantId == null) {
             List<?> roles = claims.get("authorities", List.class);

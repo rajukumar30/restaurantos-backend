@@ -73,6 +73,14 @@ public class AuthServiceImpl implements AuthService {
   return new LoginResponse(token,"Bearer",user.id(),user.name(),user.email(),authorities,memberships);
  }
  @Override
+ @Transactional(readOnly=true)
+ public LoginResponse loginIdentity(LoginRequest request){
+  LoginResponse authenticated=login(request);
+  String enrollment=jwt.parse(authenticated.accessToken()).get("platformMfa",String.class);
+  String token=jwt.issueIdentity(authenticated.userId(),authenticated.email(),authenticated.authorities(),enrollment);
+  return new LoginResponse(token,"Bearer",authenticated.userId(),authenticated.name(),authenticated.email(),authenticated.authorities(),authenticated.memberships());
+ }
+ @Override
  @Transactional
  public void logout(JwtService.Session session){
   dao.revokeSession(session.id(),session.expiresAt());

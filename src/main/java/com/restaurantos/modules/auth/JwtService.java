@@ -54,6 +54,21 @@ public class JwtService {
                 .signWith(key, Jwts.SIG.HS256).compact();
     }
 
+    /** Identity credentials are only accepted by workspace issuance and logout, not business APIs. */
+    public String issueIdentity(UUID userId, String email, List<String> authorities, String mfaEnrollmentId) {
+        Instant now = Instant.now();
+        return Jwts.builder().issuer(issuer).audience().add(audience).and()
+                .id(UUID.randomUUID().toString()).subject(userId.toString()).claim("email", email)
+                .claim("platformMfa", mfaEnrollmentId).claim("authorities", authorities)
+                .claim("identityOnly", true).issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(expirationMinutes * 60)))
+                .signWith(key, Jwts.SIG.HS256).compact();
+    }
+
+    public static boolean identityOnly(Claims claims) {
+        return Boolean.TRUE.equals(claims.get("identityOnly", Boolean.class));
+    }
+
     /** Scope is server-selected; a workspace cannot outlive the identity session that issued it. */
     public String issueWorkspace(UUID userId, String email, WorkspaceScope scope,
                                  Session source, String mfaEnrollmentId) {

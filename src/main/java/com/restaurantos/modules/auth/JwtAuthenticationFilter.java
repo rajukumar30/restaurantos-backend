@@ -49,6 +49,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     return;
                 }
                 String uri = request.getRequestURI();
+                if (JwtService.identityOnly(claims) && (scope != null ||
+                        !(uri.equals("/api/v1/auth/workspace/issue") || uri.equals("/api/v1/auth/logout")))) {
+                    SecurityContextHolder.clearContext();
+                    response.sendError(HttpServletResponse.SC_FORBIDDEN, "Identity session cannot access workspace APIs");
+                    return;
+                }
                 List<?> roles = claims.get("authorities", List.class);
                 boolean platformSession = roles != null && roles.contains("PLATFORM_ADMIN");
                 if (scope != null && (scope.platform() != platformSession || !scope.allowsPath(uri))) {
