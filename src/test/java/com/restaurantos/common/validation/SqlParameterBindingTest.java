@@ -13,7 +13,7 @@ class SqlParameterBindingTest {
  @Test void loginEmailRemainsBoundData(){
   String input="o'neil@example.com";
   new AuthDao(jdbc).findByEmail(input);
-  verify(jdbc).query(eq("SELECT id,name,email,password_hash,status FROM app_users WHERE lower(email)=lower(?)"),any(RowMapper.class),eq(input));
+  verify(jdbc).query(eq("SELECT id,name,email,password_hash,status FROM app_users WHERE lower(btrim(email))=lower(btrim(?))"),any(RowMapper.class),eq(input));
  }
  @Test void searchRemainsBoundData(){
   String input="O'Neil's Select Café";

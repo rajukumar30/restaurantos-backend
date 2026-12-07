@@ -64,6 +64,12 @@ class LoginAttemptLimiterTest {
     }
 
     @Test
+    void whitespaceAndCaseVariantsShareTheSameRateLimit() {
+        for (int i=0;i<12;i++) assertEquals(0,limiter.retryAfterSeconds("owner@example.invalid"));
+        assertEquals(300,limiter.retryAfterSeconds(" OWNER@example.invalid "));
+    }
+
+    @Test
     void limitsDistinctIdentifiersAndEmitsOnePrivacySafeEventPerRule() {
         Logger logger = (Logger) LoggerFactory.getLogger(LoginAttemptLimiter.class);
         ListAppender<ILoggingEvent> captured = new ListAppender<>();
