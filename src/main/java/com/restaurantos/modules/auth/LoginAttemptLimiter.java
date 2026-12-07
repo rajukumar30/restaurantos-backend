@@ -64,7 +64,7 @@ class LoginAttemptLimiter {
         if (admitted >= PROCESS_LIMIT) {
             return reject(Rule.PROCESS_LIMIT, now);
         }
-        String normalizedEmail = email.toLowerCase(Locale.ROOT);
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
         String key = HexFormat.of().formatHex(
             accountKey.doFinal(normalizedEmail.getBytes(StandardCharsets.UTF_8)));
         int count = attempts.getOrDefault(key, 0);
