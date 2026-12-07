@@ -16,7 +16,7 @@ public class EarlyAccessDao{
  public Optional<Plan> activePlan(UUID id){return jdbc.query("SELECT id,name,description,monthly_price_paise,annual_price_paise FROM platform_subscription_plans WHERE id=? AND status='ACTIVE' FOR SHARE",this::plan,id).stream().findFirst();}
  public int dailyApplications(){return jdbc.queryForObject("SELECT count(*)::int FROM onboarding_applications WHERE created_at>now()-interval '24 hours'",Integer.class);}
  public boolean emailExists(String email){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM onboarding_applications WHERE email=?)",Boolean.class,email));}
- public boolean accountExists(String email){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM app_users WHERE lower(email)=?)",Boolean.class,email));}
+ public boolean accountExists(String email){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM app_users WHERE lower(btrim(email))=lower(btrim(?)))",Boolean.class,email));}
  public void insert(Apply r,String email,long price){jdbc.update("""
  INSERT INTO onboarding_applications(restaurant_name,owner_name,email,phone,city,restaurant_type,branches,plan_id,billing_cycle,quoted_price_paise)
  VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING

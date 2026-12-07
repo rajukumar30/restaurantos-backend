@@ -12,12 +12,12 @@ public class PlatformAdminBootstrapDao {
     public boolean adminExists(String email) {
         Integer count = jdbc.queryForObject("""
             SELECT COUNT(*) FROM platform_admins pa
-            JOIN app_users u ON u.id=pa.user_id WHERE lower(u.email)=lower(?)
+            JOIN app_users u ON u.id=pa.user_id WHERE lower(btrim(u.email))=lower(btrim(?))
             """, Integer.class, email);
         return count != null && count > 0;
     }
     public UUID existingUser(String email) {
-        return jdbc.query("SELECT id FROM app_users WHERE lower(email)=lower(?)",
+        return jdbc.query("SELECT id FROM app_users WHERE lower(btrim(email))=lower(btrim(?))",
             (rs,i) -> rs.getObject("id",UUID.class), email).stream().findFirst().orElse(null);
     }
     public void createUser(UUID id, String name, String email, String hash) {

@@ -33,7 +33,7 @@ public class PlatformAdminBootstrap implements ApplicationRunner {
         UUID userId=dao.existingUser(email);
         if (userId == null) {
             userId=UUID.randomUUID();
-            dao.createUser(userId,name,email.toLowerCase(Locale.ROOT),encoder.encode(password));
+            dao.createUser(userId,name,email.trim().toLowerCase(Locale.ROOT),encoder.encode(password));
         }
         dao.grantPlatformAdmin(userId);
     }

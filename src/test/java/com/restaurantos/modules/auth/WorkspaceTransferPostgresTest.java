@@ -39,6 +39,20 @@ class WorkspaceTransferPostgresTest {
         registry.add("spring.datasource.password", () -> "test");
     }
 
+    @Test void normalizedEmailIsGloballyUniqueAcrossCaseAndWhitespace() {
+        UUID user = UUID.randomUUID(), duplicate = UUID.randomUUID();
+        String email = user + "@example.test";
+        try {
+            jdbc.update("INSERT INTO app_users(id,name,email,password_hash) VALUES(?,'Original',?,'not-a-real-password')", user, email);
+            assertThrows(org.springframework.dao.DuplicateKeyException.class, () ->
+                jdbc.update("INSERT INTO app_users(id,name,email,password_hash) VALUES(?,'Duplicate',?,'not-a-real-password')",
+                    duplicate, " " + email.toUpperCase(java.util.Locale.ROOT) + " "));
+            assertEquals(1, jdbc.queryForObject("SELECT count(*)::int FROM app_users WHERE lower(btrim(email))=?", Integer.class, email));
+        } finally {
+            jdbc.update("DELETE FROM app_users WHERE id IN (?,?)", user, duplicate);
+        }
+    }
+
     @Test void atomicConsumptionRejectsReplayWrongProofAndRevokedSource() throws Exception {
         UUID user = UUID.randomUUID(), tenant = UUID.randomUUID(), sourceId = UUID.randomUUID();
         String label = "test-" + tenant.toString();
