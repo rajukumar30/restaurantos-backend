@@ -1,6 +1,7 @@
 package com.restaurantos.modules.realtime.security;
 
 import com.restaurantos.modules.auth.JwtService;
+import com.restaurantos.modules.auth.WorkspaceScope;
 import com.restaurantos.modules.auth.PlatformAdminMfa;
 import com.restaurantos.modules.dining.service.DiningSessionService;
 import com.restaurantos.modules.auth.repository.AuthDao;
@@ -131,7 +132,12 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
                 String enrollmentId = claims.get("platformMfa", String.class);
                 if (privileged && (!admins.active(userId) || !adminMfa.authorizes(userId, enrollmentId)))
                     throw new SecurityException("Platform administrator sign-in required");
-                if (auth.revokedSession(session.id()))
+                WorkspaceScope scope = WorkspaceScope.from(claims);
+                if (scope != null && (scope.platform() || privileged ||
+                        !auth.activeWorkspaceMembership(userId, scope.tenantId())))
+                    throw new SecurityException("Workspace scope denied");
+                if (auth.revokedSession(session.id()) ||
+                        (scope != null && auth.revokedSession(scope.sourceSessionId())))
                     throw new SecurityException("Session revoked");
                 if (!admins.active(userId) && auth.activeMemberships(userId).isEmpty())
                     throw new SecurityException("Account access revoked");
@@ -144,9 +150,15 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
                 if (privileged) headers.getSessionAttributes().put("platformMfa", enrollmentId);
                 var principal = new UsernamePasswordAuthenticationToken(userId, null, List.of());
                 headers.setUser(principal);
-                var sessionAttributes = privileged
+                Map<String, Object> sessionAttributes = privileged
                         ? Map.<String, Object>of("jwtExpiresAt", expiresAt, "workspaceSessionId", session.id(), "platformMfa", enrollmentId)
                         : Map.<String, Object>of("jwtExpiresAt", expiresAt, "workspaceSessionId", session.id());
+                if (scope != null) {
+                    headers.getSessionAttributes().put("workspaceScope", scope);
+                    var scoped = new java.util.HashMap<>(sessionAttributes);
+                    scoped.put("workspaceScope", scope);
+                    sessionAttributes = Map.copyOf(scoped);
+                }
                 sessions.put(sessionId, new ConnectedSession(principal, sessionAttributes));
             } catch (JwtException | IllegalArgumentException e) {
                 throw new SecurityException("Invalid or expired credentials");
@@ -200,6 +212,10 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
             Matcher match = ORDER_TOPIC.matcher(destination == null ? "" : destination);
             if (!match.matches()) throw new SecurityException("Subscription not allowed");
             UUID tenantId = UUID.fromString(match.group(1));
+            if (headers.getSessionAttributes().get("workspaceScope") instanceof WorkspaceScope scope &&
+                    (!scope.allowsTenant(tenantId) || auth.revokedSession(scope.sourceSessionId())
+                        || !auth.activeWorkspaceMembership(userId, tenantId)))
+                throw new SecurityException("Workspace scope denied");
             UUID branchId = UUID.fromString(match.group(2));
             String topic = match.group(3);
             if ("floor".equals(topic)) {

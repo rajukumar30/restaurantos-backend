@@ -54,6 +54,26 @@ public class JwtService {
                 .signWith(key, Jwts.SIG.HS256).compact();
     }
 
+    /** Scope is server-selected; a workspace cannot outlive the identity session that issued it. */
+    public String issueWorkspace(UUID userId, String email, WorkspaceScope scope,
+                                 Session source, String mfaEnrollmentId) {
+        if (!scope.sourceSessionId().equals(source.id()))
+            throw new IllegalArgumentException("Workspace source mismatch");
+        Instant now = Instant.now();
+        Instant expires = now.plusSeconds(expirationMinutes * 60);
+        if (source.expiresAt().isBefore(expires)) expires = source.expiresAt();
+        if (!expires.isAfter(now)) throw new IllegalArgumentException("Source session expired");
+        List<String> authorities = scope.platform() ? List.of("PLATFORM_ADMIN") : List.of("TENANT_USER");
+        var builder = Jwts.builder().issuer(issuer).audience().add(audience).and()
+                .id(UUID.randomUUID().toString()).subject(userId.toString()).claim("email", email)
+                .claim("authorities", authorities).claim("workspaceKind", scope.platform() ? "PLATFORM" : "TENANT")
+                .claim("workspaceSource", source.id().toString())
+                .issuedAt(Date.from(now)).expiration(Date.from(expires));
+        if (scope.tenantId() != null) builder.claim("workspaceTenant", scope.tenantId().toString());
+        if (scope.platform()) builder.claim("platformMfa", mfaEnrollmentId);
+        return builder.signWith(key, Jwts.SIG.HS256).compact();
+    }
+
     public Claims parse(String token) {
         var signed = parser.parseSignedClaims(token);
         if (!Jwts.SIG.HS256.getId().equals(signed.getHeader().getAlgorithm())) {

@@ -34,6 +34,15 @@ public class AuthDao {
    """,sessionId,Timestamp.from(expiresAt));
   jdbc.update("DELETE FROM revoked_workspace_sessions WHERE expires_at <= CURRENT_TIMESTAMP");
  }
+ public boolean activeWorkspaceMembership(UUID userId, UUID tenantId) {
+  return Boolean.TRUE.equals(jdbc.queryForObject("""
+   SELECT EXISTS(SELECT 1 FROM tenant_users tu
+    JOIN tenants t ON t.id=tu.tenant_id AND t.status='ACTIVE'
+    JOIN app_users u ON u.id=tu.user_id AND u.status='ACTIVE'
+    JOIN user_roles ur ON ur.tenant_id=tu.tenant_id AND ur.tenant_user_id=tu.id
+    WHERE tu.user_id=? AND tu.tenant_id=? AND tu.status='ACTIVE')
+   """, Boolean.class, userId, tenantId));
+ }
  public List<String> roleKeys(UUID userId,UUID tenantId){
   return jdbc.query("""
    SELECT DISTINCT r.role_key FROM tenant_users tu

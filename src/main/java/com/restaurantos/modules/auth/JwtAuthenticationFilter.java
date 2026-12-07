@@ -41,7 +41,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 Claims claims = jwtService.parse(header.substring(7));
                 UUID userId = UUID.fromString(claims.getSubject());
                 JwtService.Session session = JwtService.session(claims);
-                if (authDao.revokedSession(session.id())) {
+                WorkspaceScope scope = WorkspaceScope.from(claims);
+                if (authDao.revokedSession(session.id()) ||
+                        (scope != null && authDao.revokedSession(scope.sourceSessionId()))) {
                     SecurityContextHolder.clearContext();
                     response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Session revoked");
                     return;
@@ -49,6 +51,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String uri = request.getRequestURI();
                 List<?> roles = claims.get("authorities", List.class);
                 boolean platformSession = roles != null && roles.contains("PLATFORM_ADMIN");
+                if (scope != null && (scope.platform() != platformSession || !scope.allowsPath(uri))) {
+                    SecurityContextHolder.clearContext();
+                    response.sendError(HttpServletResponse.SC_FORBIDDEN, "Workspace scope denied");
+                    return;
+                }
                 if (platformSession && !adminMfa.authorizes(userId, claims.get("platformMfa", String.class))) {
                     SecurityContextHolder.clearContext();
                     response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Platform administrator sign-in required");
@@ -58,6 +65,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 if (!active) {
                     SecurityContextHolder.clearContext();
                     response.sendError(HttpServletResponse.SC_FORBIDDEN, "Account access revoked");
+                    return;
+                }
+                if (scope != null && !scope.platform() &&
+                        !authDao.activeWorkspaceMembership(userId, scope.tenantId())) {
+                    SecurityContextHolder.clearContext();
+                    response.sendError(HttpServletResponse.SC_FORBIDDEN, "Workspace membership revoked");
                     return;
                 }
                 var authorities = roles == null ? List.<SimpleGrantedAuthority>of() :

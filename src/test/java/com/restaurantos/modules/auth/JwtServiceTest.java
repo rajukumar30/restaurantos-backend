@@ -48,6 +48,27 @@ class JwtServiceTest {
                 token("test-issuer", "test-workspace").id(null).expiration(validUntil).signWith(key, Jwts.SIG.HS256).compact()));
     }
 
+    @Test void workspaceTokenIsRestrictedAndCannotOutliveItsSource() {
+        UUID tenant = UUID.randomUUID();
+        var source = new JwtService.Session(UUID.randomUUID(), Instant.now().plusSeconds(120));
+        var scope = new WorkspaceScope(tenant, false, source.id());
+        var claims = jwt.parse(jwt.issueWorkspace(user, "staff@example.test", scope, source, null));
+        assertEquals(scope, WorkspaceScope.from(claims));
+        assertEquals(List.of("TENANT_USER"), claims.get("authorities", List.class));
+        assertFalse(JwtService.session(claims).expiresAt().isAfter(source.expiresAt()));
+        assertNotEquals(source.id(), JwtService.session(claims).id());
+        assertNull(WorkspaceScope.from(jwt.parse(jwt.issue(user, "staff@example.test", List.of("TENANT_USER")))));
+        assertTrue(scope.allowsPath("/api/v1/tenants/" + tenant + "/orders"));
+        assertFalse(scope.allowsPath("/api/v1/tenants/" + UUID.randomUUID() + "/orders"));
+        assertFalse(scope.allowsPath("/api/v1/platform/audit"));
+        assertFalse(scope.allowsPath("/api/v1/auth/workspace/issue"));
+        assertTrue(scope.allowsPath("/api/v1/auth/logout"));
+        var admin = new WorkspaceScope(null, true, source.id());
+        assertTrue(admin.allowsPath("/api/v1/platform/audit"));
+        assertFalse(admin.allowsTenant(tenant));
+        assertFalse(admin.allowsPath("/api/v1/tenants/" + tenant + "/orders"));
+    }
+
     private io.jsonwebtoken.JwtBuilder token(String issuer, String audience) {
         return Jwts.builder().subject(user.toString()).issuer(issuer).audience().add(audience).and()
                 .id(UUID.randomUUID().toString());

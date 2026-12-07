@@ -75,6 +75,31 @@ class RealtimeChannelInterceptorTest {
     }
 
     @Test
+    void scopedSocketCannotSubscribeOutsideItsWorkspaceEvenWithPermission() {
+        UUID source = UUID.randomUUID();
+        var scope = new com.restaurantos.modules.auth.WorkspaceScope(tenant, false, source);
+        var headers = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        headers.setUser(new UsernamePasswordAuthenticationToken(user, null, List.of()));
+        headers.setSessionAttributes(new java.util.HashMap<>(java.util.Map.of(
+                "jwtExpiresAt", System.currentTimeMillis() + 60000L,
+                "workspaceSessionId", tokenId, "workspaceScope", scope)));
+        UUID other = UUID.randomUUID();
+        when(access.activeBranchExists(other, branch)).thenReturn(true);
+        when(access.hasPermission(user, other, branch, "orders:read")).thenReturn(true);
+        when(features.enabled(other, "GUEST_ORDERING")).thenReturn(true);
+        headers.setDestination("/topic/tenants/" + other + "/branches/" + branch + "/orders");
+        assertThrows(SecurityException.class, () -> interceptor.preSend(message(headers), null));
+        when(auth.activeWorkspaceMembership(user, tenant)).thenReturn(true);
+        when(access.activeBranchExists(tenant, branch)).thenReturn(true);
+        when(access.hasPermission(user, tenant, branch, "orders:read")).thenReturn(true);
+        when(features.enabled(tenant, "GUEST_ORDERING")).thenReturn(true);
+        headers.setDestination("/topic/tenants/" + tenant + "/branches/" + branch + "/orders");
+        assertNotNull(interceptor.preSend(message(headers), null));
+        when(auth.revokedSession(source)).thenReturn(true);
+        assertThrows(SecurityException.class, () -> interceptor.preSend(message(headers), null));
+    }
+
+    @Test
     void rejectsUnapprovedTopics() {
         StompHeaderAccessor headers = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
         headers.setUser(new UsernamePasswordAuthenticationToken(user, null, List.of()));
