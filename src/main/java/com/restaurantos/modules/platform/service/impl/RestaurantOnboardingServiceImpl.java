@@ -11,12 +11,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.Locale;
-import java.util.Set;
+import com.restaurantos.modules.platform.ReservedRestaurantDomains;
 import java.util.UUID;
 
 @Service
 public class RestaurantOnboardingServiceImpl implements RestaurantOnboardingService {
-    private static final Set<String> RESERVED = Set.of("www","admin","api","app","support","login","mail","status","docs");
     private final RestaurantOnboardingDao dao;
     private final PasswordEncoder encoder;
     public RestaurantOnboardingServiceImpl(RestaurantOnboardingDao dao, PasswordEncoder encoder) {
@@ -76,7 +75,7 @@ public class RestaurantOnboardingServiceImpl implements RestaurantOnboardingServ
     private String availableSubdomain(String slug) {
         String candidate = slug;
         if (candidate.length() > 63) candidate = suffix(candidate);
-        if (RESERVED.contains(candidate)) candidate = "restaurant-" + candidate;
+        if (ReservedRestaurantDomains.contains(candidate)) candidate = "restaurant-" + candidate;
         while (dao.subdomainExists(candidate)) candidate = suffix(slug);
         return candidate;
     }

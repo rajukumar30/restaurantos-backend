@@ -61,7 +61,9 @@ class RestaurantOnboardingServiceImplTest {
         verify(dao,never()).insertOwner(any(),any(),any(),any(),any());
     }
     @Test void reservedSubdomainsAreRenamed() {
-        RestaurantCreated created = service.create(request("admin"));
-        assertEquals("restaurant-admin", created.subdomain());
+        for (String label : new String[] {"www","admin","api","app","support","login","mail","status","docs","id","auth","assets","cdn"}) {
+            RestaurantCreated created = service.create(request(label));
+            assertEquals("restaurant-" + label, created.subdomain());
+        }
     }
 }

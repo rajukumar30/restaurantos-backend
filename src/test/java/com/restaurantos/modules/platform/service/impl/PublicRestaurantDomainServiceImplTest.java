@@ -30,6 +30,15 @@ class PublicRestaurantDomainServiceImplTest {
     }
 
     @Test
+    void reservedHostsNeverResolveAsRestaurants() {
+        for (String label : new String[] {"ID", "admin", "api", "auth", "assets", "cdn"}) {
+            assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> service.resolveSlug(label)).getStatusCode());
+        }
+        verifyNoInteractions(dao);
+    }
+
+    @Test
     void returnsNotFoundForUnknownOrInactiveRestaurant() {
         when(dao.findActiveSlugBySubdomain("unknown")).thenReturn(Optional.empty());
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
