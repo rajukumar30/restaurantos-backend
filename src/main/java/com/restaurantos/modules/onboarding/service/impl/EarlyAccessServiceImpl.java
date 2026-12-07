@@ -67,7 +67,7 @@ public class EarlyAccessServiceImpl implements EarlyAccessService{
   // Paid plans are only provisioned as explicit, time-bounded complimentary pilots. No auto-renewal or charge.
   if(price(plan,a.billingCycle())>0&&end==null)throw error(HttpStatus.CONFLICT,"Paid plan requires an approved pilot trial.");
   subscriptions.assign(new Assign(created.tenantId(),a.planId(),a.billingCycle(),start,end,end),new UsernamePasswordAuthenticationToken(proof.approvedBy(),null,List.of()));
-  dao.complete(a.id(),created.tenantId());return new Registered(created.tenantId(),created.branchId());
+  dao.complete(a.id(),created.tenantId());return new Registered(created.tenantId(),created.branchId(),created.subdomain());
  }
  private Plan checkPlan(Application a){Plan p=dao.activePlan(a.planId()).orElseThrow(()->error(HttpStatus.CONFLICT,"Selected plan is no longer active. Contact Orvilo."));if(price(p,a.billingCycle())!=a.quotedPricePaise())throw error(HttpStatus.CONFLICT,"Selected plan price changed. Contact Orvilo.");return p;}
  private static long price(Plan p,String cycle){return "ANNUAL".equals(cycle)?p.annualPricePaise():p.monthlyPricePaise();}

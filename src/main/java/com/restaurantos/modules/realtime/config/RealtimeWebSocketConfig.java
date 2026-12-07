@@ -1,6 +1,7 @@
 package com.restaurantos.modules.realtime.config;
 
 import com.restaurantos.modules.realtime.security.RealtimeChannelInterceptor;
+import com.restaurantos.config.TenantOrigins;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.ChannelRegistration;
@@ -14,17 +15,19 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 public class RealtimeWebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final RealtimeChannelInterceptor security;
     private final String[] origins;
+    private final String[] originPatterns;
 
     public RealtimeWebSocketConfig(RealtimeChannelInterceptor security,
-            @Value("${restaurantos.cors.allowed-origins:https://restaurantos-frontend-git-5b3cfe-hypertextrjgmailcoms-projects.vercel.app}") String allowedOrigins) {
+            @Value("${restaurantos.cors.allowed-origins:https://restaurantos-frontend-git-5b3cfe-hypertextrjgmailcoms-projects.vercel.app}") String allowedOrigins,
+            @Value("${restaurantos.tenant-base-domain:orvilo.byraju.in}") String tenantBaseDomain) {
         this.security = security;
-        this.origins = java.util.Arrays.stream(allowedOrigins.split(",")).map(String::trim)
-                .filter(s -> !s.isBlank()).toArray(String[]::new);
+        this.origins = TenantOrigins.exact(allowedOrigins, tenantBaseDomain).toArray(String[]::new);
+        this.originPatterns = TenantOrigins.patterns(tenantBaseDomain).toArray(String[]::new);
     }
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {
-        registry.addEndpoint("/ws/realtime").setAllowedOrigins(origins);
+        registry.addEndpoint("/ws/realtime").setAllowedOrigins(origins).setAllowedOriginPatterns(originPatterns);
     }
 
     @Override

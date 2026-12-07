@@ -13,7 +13,7 @@ public class PublicRestaurantDomainDao {
 
     public Optional<String> findActiveSlugBySubdomain(String subdomain) {
         List<String> slugs = jdbc.queryForList(
-            "SELECT slug FROM tenants WHERE lower(subdomain) = ? AND status = 'ACTIVE' LIMIT 1",
+            "SELECT slug FROM tenants WHERE subdomain = ? AND status = 'ACTIVE' LIMIT 1",
             String.class, subdomain);
         return slugs.stream().findFirst();
     }
