@@ -22,7 +22,7 @@ class DiningSeatingServiceTest {
  @Test void seatingReturnsCodeForExactlyTheCreatedVisit(){
   when(security.settings(tenant,branch)).thenReturn(new Settings("SECURE",new BigDecimal("1000"),new BigDecimal("2000"),6));
   var state=new TableState(table,"01","Table 01",4,true,visit,"OPEN",2,Instant.now(),null,null,0,0,0,0,BigDecimal.ZERO,0,false,false,null,null,null);
-  var code=new Code("123456",visit,Instant.now().plusSeconds(60));
+  var code=new Code("0123",visit,Instant.now().plusSeconds(60));
   when(floor.action(tenant,table,new FloorAction(branch,"SEAT",null,2),auth)).thenReturn(state);
   when(dining.issue(tenant,table,new CodeRequest(branch,visit),auth)).thenReturn(code);
   var result=service.seat(tenant,table,new SeatRequest(branch,2),auth);
@@ -31,7 +31,7 @@ class DiningSeatingServiceTest {
  @Test void opensVisitAndIssuesCodeWithNoGuestCount(){
   when(security.settings(tenant,branch)).thenReturn(new Settings("SECURE",new BigDecimal("1000"),new BigDecimal("2000"),6));
   var state=new TableState(table,"01","Table 01",4,true,visit,"OPEN",null,Instant.now(),null,null,0,0,0,0,BigDecimal.ZERO,0,false,false,null,null,null);
-  var code=new Code("123456",visit,Instant.now().plusSeconds(60));
+  var code=new Code("0123",visit,Instant.now().plusSeconds(60));
   when(floor.action(tenant,table,new FloorAction(branch,"SEAT",null,null),auth)).thenReturn(state);
   when(dining.issue(tenant,table,new CodeRequest(branch,visit),auth)).thenReturn(code);
   var result=service.seat(tenant,table,new SeatRequest(branch,null),auth);

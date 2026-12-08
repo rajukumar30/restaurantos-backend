@@ -27,13 +27,13 @@ public class DiningSessionService{
  public Code issue(UUID tenant,UUID table,CodeRequest r,Authentication auth){
   access.requirePermission(auth,tenant,r.branchId(),"floor:manage");access.requireBranchInTenant(tenant,r.branchId());features.require(tenant,"GUEST_ORDERING");
   if(!dao.lockTable(tenant,r.branchId(),table))throw deny();
-  String code=String.format(Locale.ROOT,"%06d",random.nextInt(1000000));Instant expiry=Instant.now().plusSeconds(12*3600);
+  String code=String.format(Locale.ROOT,"%04d",random.nextInt(10000));Instant expiry=Instant.now().plusSeconds(12*3600);
   if(!dao.issue(new Scope(tenant,r.branchId(),table,r.visitId()),encoder.encode(code),expiry))throw new ResponseStatusException(HttpStatus.CONFLICT,"Only the current open visit can receive a dining code.");
   return new Code(code,r.visitId(),expiry);
  }
  @Transactional(noRollbackFor=ResponseStatusException.class)
  public Session join(String qr,String code){
-  if(code==null||!code.matches("[0-9]{6}")||!dao.lockQr(qr))throw invalid();
+  if(code==null||!code.matches("[0-9]{4}")||!dao.lockQr(qr))throw invalid();
   var a=dao.active(qr).orElseThrow(this::invalid);features.require(a.scope().tenant(),"GUEST_ORDERING");
   if(a.hash()==null||a.expiresAt()==null||!a.expiresAt().isAfter(Instant.now())||a.failures()>=5)throw invalid();
   if(!encoder.matches(code,a.hash())){dao.fail(a.scope().visit());throw invalid();}
