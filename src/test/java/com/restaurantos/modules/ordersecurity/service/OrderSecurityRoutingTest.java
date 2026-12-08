@@ -40,6 +40,46 @@ class OrderSecurityRoutingTest {
   when(orders.findAvailableItems(eq(scope.tenant()),eq(scope.branch()),anyMap())).thenReturn(List.of(new ValidatedOrderLine(item,"Rice",new BigDecimal("100"),1)));
   when(orders.findActiveTable("qr")).thenReturn(List.of(new QrTable(scope.table(),scope.tenant(),scope.branch(),"Table 1")));
  }
+ private void setupJoin(String mode,UUID currentVisit){
+  when(sessions.lockQr("qr")).thenReturn(true);
+  when(dao.table("qr")).thenReturn(Optional.of(new Scope(scope.tenant(),scope.branch(),scope.table(),currentVisit)));
+  when(dao.settings(scope.tenant(),scope.branch())).thenReturn(new Settings(mode,new BigDecimal("1000"),new BigDecimal("2000"),6));
+ }
+ @Test void expressAutomaticallyOpensEmptyTable(){
+  setupJoin("EXPRESS",null);
+  when(orders.activeVisits(any())).thenReturn(List.of());
+  var joined=service.join("qr");
+  assertEquals(64,joined.token().length());
+  verify(orders).createVisit(eq(joined.visitId()),any(QrTable.class),anyString());
+  verify(dao).join(any(),eq(joined.visitId()),anyString(),any());
+ }
+ @Test void expressReusesOpenVisitEvenWithoutStaffSeating(){
+  setupJoin("EXPRESS",null);
+  when(orders.activeVisits(any())).thenReturn(List.of(scope.visit()));
+  when(orders.visitStatus(scope.visit())).thenReturn("OPEN");
+  assertEquals(scope.visit(),service.join("qr").visitId());
+  verify(orders,never()).createVisit(any(),any(),anyString());
+ }
+ @Test void expressDoesNotOpenAnotherVisitWhileSettlingOrCleaning(){
+  setupJoin("EXPRESS",null);
+  when(orders.activeVisits(any())).thenReturn(List.of(scope.visit()));
+  for(String status:List.of("PAYMENT_PENDING","PAID")){
+   when(orders.visitStatus(scope.visit())).thenReturn(status);
+   assertEquals(409,assertThrows(ResponseStatusException.class,()->service.join("qr")).getStatusCode().value());
+  }
+  verify(orders,never()).createVisit(any(),any(),anyString());
+  verify(dao,never()).join(any(),any(),anyString(),any());
+ }
+ @Test void secureModeDoesNotAllowExpressJoin(){
+  setupJoin("SECURE",null);
+  assertEquals(403,assertThrows(ResponseStatusException.class,()->service.join("qr")).getStatusCode().value());
+  verifyNoInteractions(orders);
+ }
+ @Test void legacyStrictModeStillRequiresStaffOpenedVisit(){
+  setupJoin("STRICT",null);
+  assertEquals(409,assertThrows(ResponseStatusException.class,()->service.join("qr")).getStatusCode().value());
+  verifyNoInteractions(orders);
+ }
  @Test void unconfiguredBranchDefaultsToScanAndOrderWithLimits(){
   var defaults=OrderSecurityDao.defaults();assertEquals("EXPRESS",defaults.mode());assertEquals(new BigDecimal("1000"),defaults.maxOrderAmount());assertEquals(new BigDecimal("2000"),defaults.maxVisitAmount());assertEquals(6,defaults.maxUnits());
  }

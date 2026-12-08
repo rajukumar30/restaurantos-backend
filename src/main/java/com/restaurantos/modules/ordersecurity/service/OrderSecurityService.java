@@ -39,8 +39,23 @@ public class OrderSecurityService{
  @Transactional public Settings update(UUID tenant,Update r,Authentication auth){UUID actor=staff(tenant,r.branchId(),auth,"floor:manage");if(!access.hasTenantWidePermission(auth,tenant,"staff:manage"))throw forbidden("Owner access required.");if("STRICT".equals(r.mode())&&!"STRICT".equals(dao.settings(tenant,r.branchId()).mode()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Strict ordering is a legacy mode. Choose Scan & Order or Verified Table Ordering.");if(r.maxVisitAmount().compareTo(r.maxOrderAmount())<0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Visit limit must cover the order limit.");if("EXPRESS".equals(r.mode())&&!r.acknowledgeRisk())throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Acknowledge Express mode's saved QR risk.");dao.save(tenant,r,actor);dao.auditSettings(tenant,r,actor);return dao.settings(tenant,r.branchId());}
  @Transactional public Joined join(String qr){
   if(!sessions.lockQr(qr))throw forbidden("Table unavailable.");var s=table(qr);
-  if("SECURE".equals(dao.settings(s.tenant(),s.branch()).mode()))throw forbidden("Enter the dining code to join.");
-  if(s.visit()==null)throw conflict("Ask staff to open your table first.");
+  String mode=dao.settings(s.tenant(),s.branch()).mode();
+  if("SECURE".equals(mode))throw forbidden("Enter the dining code to join.");
+  if("EXPRESS".equals(mode)){
+   // The QR row lock serializes guest joins, staff seating and order placement.
+   var table=new com.restaurantos.modules.orders.entity.QrTable(s.table(),s.tenant(),s.branch(),"");
+   var visits=orders.activeVisits(table);
+   UUID visit;
+   if(visits.isEmpty()){
+    visit=UUID.randomUUID();
+    orders.createVisit(visit,table,"B"+visit.toString().replace("-","").substring(0,20).toUpperCase(Locale.ROOT));
+    events.publishFloorAfterCommit(RealtimeEvent.orderChanged("FLOOR_CHANGED",s.tenant(),s.branch(),s.table()));
+   }else{
+    visit=visits.getFirst();
+    if(!"OPEN".equals(orders.visitStatus(visit)))throw conflict("This table bill is being settled. Contact staff.");
+   }
+   s=new Scope(s.tenant(),s.branch(),s.table(),visit);
+  }else if(s.visit()==null)throw conflict("Ask staff to open your table first.");
   if(dao.unverifiedSessions(s.visit())>=24)throw limit();
   byte[] raw=new byte[32];random.nextBytes(raw);String token=HexFormat.of().formatHex(raw);Instant expiry=Instant.now().plusSeconds(12*3600);
   dao.join(UUID.randomUUID(),s.visit(),hash(token),expiry);return new Joined(token,s.visit(),expiry,false);
