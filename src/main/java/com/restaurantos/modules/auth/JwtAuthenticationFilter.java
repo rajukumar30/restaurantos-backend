@@ -50,7 +50,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 }
                 String uri = request.getRequestURI();
                 if (JwtService.identityOnly(claims) && (scope != null ||
-                        !(uri.equals("/api/v1/auth/workspace/issue") || uri.equals("/api/v1/auth/logout")))) {
+                        !(uri.equals("/api/v1/auth/logout") || (JwtService.mobileIdentity(claims)
+                            ? uri.equals("/api/v1/auth/mobile/select") : uri.equals("/api/v1/auth/workspace/issue"))))) {
                     SecurityContextHolder.clearContext();
                     response.sendError(HttpServletResponse.SC_FORBIDDEN, "Identity session cannot access workspace APIs");
                     return;

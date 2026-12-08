@@ -67,6 +67,21 @@ public class JwtService {
                 .signWith(key, Jwts.SIG.HS256).compact();
     }
 
+    /** Native app identity token cannot be exchanged through browser transfer endpoints. */
+    public String issueMobileIdentity(UUID userId, String email) {
+        Instant now = Instant.now();
+        return Jwts.builder().issuer(issuer).audience().add(audience).and()
+                .id(UUID.randomUUID().toString()).subject(userId.toString()).claim("email", email)
+                .claim("authorities", List.of("TENANT_USER")).claim("identityOnly", true)
+                .claim("mobileIdentity", true).issuedAt(Date.from(now))
+                .expiration(Date.from(now.plusSeconds(expirationMinutes * 60)))
+                .signWith(key, Jwts.SIG.HS256).compact();
+    }
+
+    public static boolean mobileIdentity(Claims claims) {
+        return Boolean.TRUE.equals(claims.get("mobileIdentity", Boolean.class));
+    }
+
     public static boolean identityOnly(Claims claims) {
         return Boolean.TRUE.equals(claims.get("identityOnly", Boolean.class));
     }

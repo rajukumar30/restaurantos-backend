@@ -57,7 +57,7 @@ public class WorkspaceIdentityService {
         var claims = jwt.parse(authorization.substring(7));
         var source = JwtService.session(claims);
         if (!userId.toString().equals(claims.getSubject()) || !source.id().equals(authenticatedSession.id()) ||
-                !JwtService.identityOnly(claims) || WorkspaceScope.from(claims) != null || auth.revokedSession(source.id())) throw denied();
+                !JwtService.identityOnly(claims) || JwtService.mobileIdentity(claims) || WorkspaceScope.from(claims) != null || auth.revokedSession(source.id())) throw denied();
         String enrollment = null;
         if (tenantId == null) {
             List<?> roles = claims.get("authorities", List.class);
@@ -91,6 +91,24 @@ public class WorkspaceIdentityService {
         var scope = new WorkspaceScope(tenantId, tenantId == null, source.id());
         String token = jwt.issueWorkspace(user.id(), user.email(), scope, source, grant.sourceMfa());
         return new LoginResponse(token, "Bearer", user.id(), user.name(), user.email(), authorities, memberships);
+    }
+
+    /** Native clients authenticate directly against the same identity service; no browser Origin is fabricated. */
+    public LoginResponse selectMobile(Authentication authentication, String authorization, UUID tenantId, String label) {
+        requireEnabled();
+        if (tenantId == null || authentication == null || !(authentication.getPrincipal() instanceof UUID userId) ||
+                !(authentication.getDetails() instanceof JwtService.Session authenticatedSession) ||
+                authorization == null || !authorization.startsWith("Bearer ")) throw denied();
+        var claims = jwt.parse(authorization.substring(7));
+        var source = JwtService.session(claims);
+        if (!userId.toString().equals(claims.getSubject()) || !source.id().equals(authenticatedSession.id()) ||
+                !JwtService.identityOnly(claims) || !JwtService.mobileIdentity(claims) ||
+                WorkspaceScope.from(claims) != null || auth.revokedSession(source.id())) throw denied();
+        var membership = requireMembership(userId, tenantId, label);
+        var user = auth.activeIdentity(userId).orElseThrow(WorkspaceIdentityService::denied);
+        var scope = new WorkspaceScope(tenantId, false, source.id());
+        return new LoginResponse(jwt.issueWorkspace(user.id(), user.email(), scope, source, null),
+                "Bearer", user.id(), user.name(), user.email(), List.of("TENANT_USER"), List.of(membership));
     }
 
     private TenantMembership requireMembership(UUID userId, UUID tenantId, String label) {

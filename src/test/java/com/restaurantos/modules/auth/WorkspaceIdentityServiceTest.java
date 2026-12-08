@@ -74,6 +74,22 @@ class WorkspaceIdentityServiceTest {
         assertThrows(ResponseStatusException.class, () -> service.exchange(code, proof, origin, tenant, "mykit"));
     }
 
+    @Test void mobileIdentityCanSelectOnlyItsActiveTenantAndCannotUseBrowserExchange() {
+        allowOwner();
+        String mobile = jwt.issueMobileIdentity(user, "staff@example.test");
+        var a = authentication(JwtService.session(jwt.parse(mobile)));
+        var result = service.selectMobile(a, "Bearer " + mobile, tenant, "mykit");
+        assertEquals(List.of(membership), result.memberships());
+        assertEquals(new WorkspaceScope(tenant, false, JwtService.session(jwt.parse(mobile)).id()),
+                WorkspaceScope.from(jwt.parse(result.accessToken())));
+        assertThrows(ResponseStatusException.class, () -> service.selectMobile(a, "Bearer " + mobile, other, "mykit"));
+        assertThrows(ResponseStatusException.class, () -> service.selectMobile(a, "Bearer " + mobile, null, "admin"));
+        assertThrows(ResponseStatusException.class, () -> service.selectMobile(authentication(source), "Bearer " + sourceToken, tenant, "mykit"));
+        assertThrows(ResponseStatusException.class, () -> service.issue(a, "Bearer " + mobile, identity, tenant, "mykit", proof));
+        when(auth.revokedSession(JwtService.session(jwt.parse(mobile)).id())).thenReturn(true);
+        assertThrows(ResponseStatusException.class, () -> service.selectMobile(a, "Bearer " + mobile, tenant, "mykit"));
+    }
+
     @Test void disabledFeatureAndChangedMfaCannotIssuePlatformSession() {
         var disabled = new WorkspaceIdentityService(transfers, jwt, auth, admins, mfa, features, false, "orvilo.byraju.in");
         assertEquals(404, assertThrows(ResponseStatusException.class,
