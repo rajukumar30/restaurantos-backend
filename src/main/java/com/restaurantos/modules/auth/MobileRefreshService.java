@@ -57,7 +57,7 @@ public class MobileRefreshService {
     }
     @Transactional
     public MobileSession create(LoginResponse selected,UUID sourceId){
-        if(selected.memberships().size()!=1 || auth.revokedSession(sourceId))throw invalid();
+        if(selected.memberships().size()!=1 || auth.revokedSession(sourceId) || auth.isPlatformAdmin(selected.userId()))throw invalid();
         var membership=selected.memberships().getFirst();
         var user=auth.activeIdentity(selected.userId()).orElseThrow(MobileRefreshService::invalid);
         Instant now=Instant.now(), absolute=now.plus(365,ChronoUnit.DAYS);

@@ -29,9 +29,10 @@ public class AuthDao {
  }
  public void revokeSession(UUID sessionId,Instant expiresAt){
   jdbc.update("""
-   INSERT INTO revoked_workspace_sessions(session_id,expires_at) VALUES (?,?)
-   ON CONFLICT (session_id) DO NOTHING
-   """,sessionId,Timestamp.from(expiresAt));
+   INSERT INTO revoked_workspace_sessions(session_id,expires_at)
+   VALUES (?,GREATEST(?,COALESCE((SELECT absolute_expires_at FROM mobile_refresh_sessions WHERE id=?),?)))
+   ON CONFLICT (session_id) DO UPDATE SET expires_at=GREATEST(revoked_workspace_sessions.expires_at,EXCLUDED.expires_at)
+   """,sessionId,Timestamp.from(expiresAt),sessionId,Timestamp.from(expiresAt));
   jdbc.update("DELETE FROM revoked_workspace_sessions WHERE expires_at <= CURRENT_TIMESTAMP");
  }
  public java.util.Optional<AuthUser> activeIdentity(UUID userId) {

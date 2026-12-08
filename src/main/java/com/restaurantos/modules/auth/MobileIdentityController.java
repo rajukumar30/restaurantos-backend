@@ -66,8 +66,8 @@ public class MobileIdentityController {
             refresh.create(selected, ((JwtService.Session) authentication.getDetails()).id()));
     }
     public record Refresh(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}") String refreshToken,
-        @NotBlank @Pattern(regexp="[a-f0-9]{32}") String requestId) {}
-    public record Revoke(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}") String refreshToken) {}
+        @NotBlank @Pattern(regexp="[a-f0-9]{32}") String requestId) { @Override public String toString(){return "Refresh[credentials=REDACTED]";} }
+    public record Revoke(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}") String refreshToken) { @Override public String toString(){return "Revoke[credentials=REDACTED]";} }
     @PostMapping("/refresh")
     public ApiResponse<MobileRefreshService.MobileSession> refresh(@Valid @RequestBody Refresh request, HttpServletResponse response) {
         requireEnabled(response);
