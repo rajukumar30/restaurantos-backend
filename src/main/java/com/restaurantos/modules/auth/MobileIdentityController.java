@@ -26,11 +26,12 @@ public class MobileIdentityController {
     private final WorkspaceIdentityService workspaces;
     private final LoginAttemptLimiter attempts;
     private final boolean enabled;
+    private final MobileRefreshService refresh;
     public MobileIdentityController(AuthService auth, JwtService jwt, WorkspaceIdentityService workspaces,
-            LoginAttemptLimiter attempts,
+            LoginAttemptLimiter attempts, MobileRefreshService refresh,
             @Value("${restaurantos.mobile.identity.enabled:false}") boolean enabled,
             @Value("${restaurantos.identity.enabled:false}") boolean identityEnabled) {
-        this.auth = auth; this.jwt = jwt; this.workspaces = workspaces; this.attempts = attempts;
+        this.auth = auth; this.jwt = jwt; this.workspaces = workspaces; this.attempts = attempts; this.refresh = refresh;
         this.enabled = enabled && identityEnabled;
     }
     private void requireEnabled(HttpServletResponse response) {
@@ -53,13 +54,29 @@ public class MobileIdentityController {
                 account.userId(), account.name(), account.email(), List.of("TENANT_USER"), account.memberships()));
     }
     public record Select(@NotNull UUID tenantId,
-        @NotBlank @Pattern(regexp="[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?") String label) {}
+        @NotBlank @Pattern(regexp="[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?") String label, boolean persistent) {}
     @PostMapping("/select")
-    public ApiResponse<LoginResponse> select(@Valid @RequestBody Select request,
+    public ApiResponse<?> select(@Valid @RequestBody Select request,
             @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
             Authentication authentication, HttpServletResponse response) {
         requireEnabled(response);
+        var selected = workspaces.selectMobile(authentication, authorization, request.tenantId(), request.label());
+        if (!request.persistent()) return ApiResponse.success("Mobile workspace authenticated", selected);
         return ApiResponse.success("Mobile workspace authenticated",
-            workspaces.selectMobile(authentication, authorization, request.tenantId(), request.label()));
+            refresh.create(selected, ((JwtService.Session) authentication.getDetails()).id()));
+    }
+    public record Refresh(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}") String refreshToken,
+        @NotBlank @Pattern(regexp="[a-f0-9]{32}") String requestId) {}
+    public record Revoke(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}") String refreshToken) {}
+    @PostMapping("/refresh")
+    public ApiResponse<MobileRefreshService.MobileSession> refresh(@Valid @RequestBody Refresh request, HttpServletResponse response) {
+        requireEnabled(response);
+        return ApiResponse.success("Mobile session renewed", refresh.renew(request.refreshToken(), request.requestId()));
+    }
+    @PostMapping("/revoke")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void revoke(@Valid @RequestBody Revoke request, HttpServletResponse response) {
+        requireEnabled(response);
+        refresh.revoke(request.refreshToken());
     }
 }

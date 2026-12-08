@@ -111,7 +111,7 @@ public class WorkspaceIdentityService {
                 "Bearer", user.id(), user.name(), user.email(), List.of("TENANT_USER"), List.of(membership));
     }
 
-    private TenantMembership requireMembership(UUID userId, UUID tenantId, String label) {
+    TenantMembership requireMembership(UUID userId, UUID tenantId, String label) {
         if (label == null || ReservedRestaurantDomains.contains(label)) throw denied();
         return auth.activeMembershipsWithRoles(userId).stream()
             .filter(m -> tenantId.equals(m.membership().tenantId()) && label.equals(m.membership().subdomain()))
