@@ -7,7 +7,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Per-process, bounded before QR lookup. Do not use untrusted forwarded headers. */
+/** Per-process, bounded before QR lookup. Callers pass a ClientAddress key. */
 @Component
 public class CouponCheckLimiter {
  private long minute=Long.MIN_VALUE;

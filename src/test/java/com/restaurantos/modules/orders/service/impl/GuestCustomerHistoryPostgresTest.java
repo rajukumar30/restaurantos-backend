@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest(properties = {
+    "restaurantos.security.jwt-secret=synthetic-orvilo-guest-history-ci-key-for-isolated-tests",
     "restaurantos.bootstrap.admin-email=",
     "restaurantos.bootstrap.admin-password=",
     "restaurantos.billing.invoice-cron=-",

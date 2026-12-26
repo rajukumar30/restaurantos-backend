@@ -12,8 +12,11 @@ Spring Boot modular monolith for the Orvilo multi-tenant restaurant platform.
 
 ## Development
 
+`JWT_SECRET` is required; the application refuses to start without a private value of at least 32 bytes.
+
 ```bash
-./mvnw spring-boot:run
+export JWT_SECRET="$(openssl rand -base64 48)"
+mvn spring-boot:run
 ```
 
 See `docs/` for product and engineering documentation.

@@ -9,7 +9,7 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 | `DATABASE_URL` | Yes | PostgreSQL JDBC URL. For Neon, use the certificate-verifying connection settings below. |
 | `DATABASE_USERNAME` | Yes | PostgreSQL application user |
 | `DATABASE_PASSWORD` | Yes | PostgreSQL application password |
-| `JWT_SECRET` | Yes | Random secret of at least 32 bytes; do not use the development default |
+| `JWT_SECRET` | Yes | Random secret of at least 32 bytes, for example from `openssl rand -base64 48`. The application refuses to start when it is missing, short, or a documented placeholder. |
 | `CORS_ALLOWED_ORIGINS` | Yes | Exact deployed frontend origin, e.g. `https://your-frontend.example` |
 | `PLATFORM_ADMIN_EMAIL` | First deployment | Initial platform administrator email |
 | `PLATFORM_ADMIN_PASSWORD` | First deployment | Initial password; at least 12 characters |
@@ -28,6 +28,8 @@ The API is a Java 21 / Spring Boot service. It can be deployed to any Docker-cap
 | `PICKUP_CONTACT_ROTATION_CRON` | To run the key migration | Spring cron in UTC. Defaults to disabled. Enable after all writers have switched to the new key. |
 
 Workspace tokens issued before the issuer, audience and session ID rollout require a fresh login. Keep the signing secret, issuer and audience consistent across instances of the same environment. Deploy the backend migration and logout endpoint before the workspace frontend.
+
+Sign-in, coupon, pickup and SMS limits are counted per client address. `server.forward-headers-strategy=native` lets Tomcat read that address from `X-Forwarded-For` when the request arrives from a private proxy address, as on Azure App Service. Behind a proxy with a public address, set `SERVER_TOMCAT_REMOTEIP_INTERNAL_PROXIES` to match it, otherwise all of its visitors share one limit. Counters are kept in memory, separately on each instance.
 
 Do not commit production secrets or place them in frontend environment variables.
 

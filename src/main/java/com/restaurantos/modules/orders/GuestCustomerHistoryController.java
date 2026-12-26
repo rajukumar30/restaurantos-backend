@@ -1,6 +1,7 @@
 package com.restaurantos.modules.orders;
 
 import com.restaurantos.common.api.ApiResponse;
+import com.restaurantos.common.web.ClientAddress;
 import com.restaurantos.modules.orders.dto.GuestCustomerDto.*;
 import com.restaurantos.modules.orders.service.GuestCustomerHistoryService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,7 +33,7 @@ public class GuestCustomerHistoryController {
     @PostMapping("/otp/request")
     public ResponseEntity<ApiResponse<OtpRequested>> request(@PathVariable(required=false) String qrToken,
             @PathVariable(required=false) UUID branch, @Valid @RequestBody PhoneRequest body, HttpServletRequest request) {
-        limit.check(request.getRemoteAddr());
+        limit.check(ClientAddress.of(request));
         return privateResponse("Verification challenge requested", service.request(scope(qrToken, branch), body));
     }
 

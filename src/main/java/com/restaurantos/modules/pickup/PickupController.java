@@ -1,6 +1,7 @@
 package com.restaurantos.modules.pickup;
 
 import com.restaurantos.common.api.ApiResponse;
+import com.restaurantos.common.web.ClientAddress;
 import com.restaurantos.modules.orders.service.GuestCustomerHistoryService;
 import com.restaurantos.modules.pickup.PickupDto.*;
 import com.restaurantos.modules.tables.dto.PublicRestaurantDto.RestaurantMenu;
@@ -35,7 +36,7 @@ public class PickupController {
     @PostMapping("/public/pickup/{branch}/quote")
     ResponseEntity<ApiResponse<Quote>> quote(@PathVariable UUID branch, @Valid @RequestBody CheckoutRequest request,
             HttpServletRequest http, @RequestHeader(value="Authorization",required=false) String authorization) {
-        limit.check(http.getRemoteAddr());
+        limit.check(ClientAddress.of(http));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.success("Pickup quote",
                 service.quote(branch, request, account(branch, request.guestPhone(), authorization))));
     }
@@ -44,7 +45,7 @@ public class PickupController {
     ApiResponse<Checkout> checkout(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
                                    @Valid @RequestBody CheckoutRequest request, HttpServletRequest http,
                                    @RequestHeader(value="Authorization",required=false) String authorization) {
-        limit.check(http.getRemoteAddr());
+        limit.check(ClientAddress.of(http));
         return ApiResponse.success("Pickup checkout",
                 service.checkout(branch, token, request, account(branch, request.guestPhone(), authorization)));
     }
@@ -60,7 +61,7 @@ public class PickupController {
     @PostMapping("/public/pickup/{branch}/verify")
     ResponseEntity<ApiResponse<Order>> verify(@PathVariable UUID branch, @RequestHeader("X-Pickup-Token") String token,
                               @RequestParam(required = false) String paymentId, HttpServletRequest http) {
-        limit.check(http.getRemoteAddr());
+        limit.check(ClientAddress.of(http));
         return privateOrder("Pickup payment status", service.verify(branch, token, paymentId));
     }
 

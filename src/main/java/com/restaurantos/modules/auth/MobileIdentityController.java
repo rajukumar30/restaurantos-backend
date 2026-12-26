@@ -1,9 +1,11 @@
 package com.restaurantos.modules.auth;
 
 import com.restaurantos.common.api.ApiResponse;
+import com.restaurantos.common.web.ClientAddress;
 import com.restaurantos.modules.auth.dto.LoginRequest;
 import com.restaurantos.modules.auth.dto.LoginResponse;
 import com.restaurantos.modules.auth.service.AuthService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -39,9 +41,9 @@ public class MobileIdentityController {
         if (!enabled) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Mobile identity unavailable");
     }
     @PostMapping("/login")
-    public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest request, HttpServletResponse response) {
+    public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest request, HttpServletRequest http, HttpServletResponse response) {
         requireEnabled(response);
-        long retryAfter = attempts.retryAfterSeconds(request.email());
+        long retryAfter = attempts.retryAfterSeconds(ClientAddress.of(http), request.email());
         if (retryAfter > 0) {
             response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfter));
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many sign-in attempts");

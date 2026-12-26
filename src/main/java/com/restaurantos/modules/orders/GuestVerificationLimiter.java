@@ -6,7 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
-/** Limits SMS sends across phone numbers, without trusting forwarded headers. */
+/** Limits SMS sends across phone numbers. Callers pass a ClientAddress key. */
 @Component
 class GuestVerificationLimiter {
     private final Map<String, Integer> sends = new HashMap<>();
