@@ -9,7 +9,7 @@ The backend reads the following environment variables:
 | `DATABASE_URL` | Yes | JDBC PostgreSQL URL |
 | `DATABASE_USERNAME` | Yes | Database user |
 | `DATABASE_PASSWORD` | Yes | Database password |
-| `JWT_SECRET` | Yes in production | Random secret of at least 32 bytes |
+| `JWT_SECRET` | Yes | Random secret of at least 32 bytes. The application refuses to start without it. |
 | `JWT_EXPIRATION_MINUTES` | No | Access-token lifetime; defaults to 60 |
 | `PLATFORM_ADMIN_EMAIL` | For first platform admin | Initial platform administrator email |
 | `PLATFORM_ADMIN_PASSWORD` | For first platform admin | Initial password; at least 12 characters |

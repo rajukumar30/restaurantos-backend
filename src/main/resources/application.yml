@@ -20,6 +20,8 @@ spring:
 server:
   port: ${PORT:8080}
   shutdown: graceful
+  # Tomcat accepts X-Forwarded-* only from private proxy addresses, never directly from the internet.
+  forward-headers-strategy: native
 
 management:
   endpoints:
@@ -44,7 +46,7 @@ restaurantos:
     twilio-api-secret: ${GUEST_TWILIO_API_SECRET:}
     lookup-key: ${GUEST_HISTORY_LOOKUP_KEY:}
   security:
-    jwt-secret: ${JWT_SECRET:local-development-secret-change-this-to-a-long-random-secret-at-least-32-bytes}
+    jwt-secret: ${JWT_SECRET:}
     jwt-expiration-minutes: ${JWT_EXPIRATION_MINUTES:60}
     jwt-issuer: ${JWT_ISSUER:orvilo}
     jwt-audience: ${JWT_AUDIENCE:orvilo-workspace}

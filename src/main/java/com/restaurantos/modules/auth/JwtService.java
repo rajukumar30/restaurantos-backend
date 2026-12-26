@@ -34,12 +34,22 @@ public class JwtService {
         if (expirationMinutes <= 0 || issuer.isBlank() || audience.isBlank()) {
             throw new IllegalArgumentException("Workspace token issuer, audience and a positive lifetime are required");
         }
+        requireStrongSecret(secret);
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expirationMinutes = expirationMinutes;
         this.issuer = issuer;
         this.audience = audience;
         this.parser = Jwts.parser().verifyWith(key).requireIssuer(issuer).requireAudience(audience)
                 .build();
+    }
+
+    /** This repository's old development default is public knowledge and must never sign a session. */
+    private static void requireStrongSecret(String secret) {
+        if (secret == null || secret.isBlank() || secret.startsWith("local-development-secret")
+                || secret.startsWith("replace-with-") || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalArgumentException(
+                "JWT_SECRET must be set to a private random value of at least 32 bytes, for example from: openssl rand -base64 48");
+        }
     }
 
     public String issue(UUID userId, String email, List<String> authorities) {

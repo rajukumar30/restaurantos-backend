@@ -19,6 +19,17 @@ class JwtServiceTest {
     private final UUID user = UUID.randomUUID();
 
     @Test
+    void refusesMissingShortOrPublishedSigningSecrets() {
+        for (String secret : new String[]{null, "", " ".repeat(40), "too-short",
+                "local-development-secret-change-this-to-a-long-random-secret-at-least-32-bytes",
+                "replace-with-a-random-secret-of-at-least-32-bytes"}) {
+            var error = assertThrows(IllegalArgumentException.class,
+                () -> new JwtService(secret, 60, "test-issuer", "test-workspace"));
+            assertTrue(error.getMessage().startsWith("JWT_SECRET must be set"));
+        }
+    }
+
+    @Test
     void issuesWorkspaceClaimsAndUniqueSessionIds() {
         var claims = jwt.parse(jwt.issue(user, "staff@example.test", List.of("TENANT_USER")));
         var other = jwt.parse(jwt.issue(user, "staff@example.test", List.of("TENANT_USER")));

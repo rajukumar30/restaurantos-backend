@@ -1,6 +1,7 @@
 package com.restaurantos.modules.auth;
 
 import com.restaurantos.common.api.ApiResponse;
+import com.restaurantos.common.web.ClientAddress;
 import com.restaurantos.modules.auth.dto.LoginResponse;
 import com.restaurantos.modules.auth.dto.LoginRequest;
 import com.restaurantos.modules.auth.service.AuthService;
@@ -9,6 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.Authentication;
@@ -30,10 +32,10 @@ public class WorkspaceIdentityController {
 
     @PostMapping("/login")
     public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest request,
-            @RequestHeader(HttpHeaders.ORIGIN) String origin, HttpServletResponse response) {
+            @RequestHeader(HttpHeaders.ORIGIN) String origin, HttpServletRequest http, HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         service.requireIdentityOrigin(origin);
-        long retryAfter = attempts.retryAfterSeconds(request.email());
+        long retryAfter = attempts.retryAfterSeconds(ClientAddress.of(http), request.email());
         if (retryAfter > 0) {
             response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfter));
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many sign-in attempts. Try again shortly.");

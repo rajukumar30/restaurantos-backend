@@ -65,24 +65,44 @@ class LoginAttemptLimiterTest {
 
     @Test
     void whitespaceAndCaseVariantsShareTheSameRateLimit() {
-        for (int i=0;i<12;i++) assertEquals(0,limiter.retryAfterSeconds("owner@example.invalid"));
-        assertEquals(300,limiter.retryAfterSeconds(" OWNER@example.invalid "));
+        for (int i=0;i<12;i++) assertEquals(0,limiter.retryAfterSeconds("198.51.100.1","owner@example.invalid"));
+        assertEquals(300,limiter.retryAfterSeconds("198.51.100.1"," OWNER@example.invalid "));
     }
 
     @Test
-    void limitsDistinctIdentifiersAndEmitsOnePrivacySafeEventPerRule() {
+    void oneNetworkIsLimitedAcrossAccountsWithoutBlockingOtherNetworks() {
+        for (int i = 0; i < 1200; i++) {
+            long expected = i < 100 ? 0 : 300;
+            assertEquals(expected, limiter.retryAfterSeconds("198.51.100.1", "guest" + i + "@example.invalid"));
+        }
+        assertEquals(0, limiter.retryAfterSeconds("203.0.113.9", "owner@example.invalid"));
+    }
+
+    @Test
+    void oneNetworkCannotLockAnAccountForItsOwnerElsewhere() {
+        for (int i = 0; i < 1200; i++) limiter.retryAfterSeconds("198.51.100.1", "owner@example.invalid");
+        assertEquals(0, limiter.retryAfterSeconds("203.0.113.9", "owner@example.invalid"));
+    }
+
+    @Test
+    void distributedGuessingOfOneAccountIsLimited() {
+        for (int i = 0; i < 100; i++) {
+            assertEquals(0, limiter.retryAfterSeconds("198.51.100." + i, "owner@example.invalid"));
+        }
+        assertEquals(300, limiter.retryAfterSeconds("203.0.113.9", "owner@example.invalid"));
+        assertEquals(0, limiter.retryAfterSeconds("203.0.113.9", "manager@example.invalid"));
+    }
+
+    @Test
+    void emitsOnePrivacySafeEventPerRule() {
         Logger logger = (Logger) LoggerFactory.getLogger(LoginAttemptLimiter.class);
         ListAppender<ILoggingEvent> captured = new ListAppender<>();
         captured.start();
         logger.addAppender(captured);
         try {
-            for (int i = 0; i < 1200; i++) {
-                assertEquals(0, limiter.retryAfterSeconds("guest" + i + "@example.invalid"));
-            }
-            assertEquals(300, limiter.retryAfterSeconds("owner@example.invalid"));
-            assertEquals(300, limiter.retryAfterSeconds("different@example.invalid"));
+            for (int i = 0; i < 105; i++) limiter.retryAfterSeconds("198.51.100.1", "guest" + i + "@example.invalid");
             assertEquals(1, captured.list.size());
-            assertEquals("Security event action=LOGIN_THROTTLED rule=PROCESS_LIMIT windowSeconds=300",
+            assertEquals("Security event action=LOGIN_THROTTLED rule=CLIENT_LIMIT windowSeconds=300",
                 captured.list.getFirst().getFormattedMessage());
         } finally {
             logger.detachAppender(captured);
