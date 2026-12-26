@@ -1,0 +1,12 @@
+ALTER TABLE restaurant_promotions ADD COLUMN customer_eligibility varchar(12) NOT NULL DEFAULT 'ALL' CHECK(customer_eligibility IN ('ALL','NEW','RETURNING'));
+ALTER TABLE restaurant_promotions ADD COLUMN per_customer_limit integer CHECK(per_customer_limit BETWEEN 1 AND 10000);
+ALTER TABLE restaurant_promotions ADD COLUMN max_discount numeric(12,2) CHECK(max_discount>0);
+ALTER TABLE restaurant_promotions ADD COLUMN public_offer boolean NOT NULL DEFAULT false;
+ALTER TABLE restaurant_promotions ADD COLUMN minimum_prior_visits integer NOT NULL DEFAULT 1 CHECK(minimum_prior_visits BETWEEN 1 AND 10000);
+ALTER TABLE restaurant_orders ADD COLUMN requested_coupon varchar(40);
+ALTER TABLE checkout_promotion_redemptions ADD COLUMN customer_phone varchar(20);
+ALTER TABLE checkout_promotion_redemptions ADD COLUMN guest_session_id uuid REFERENCES dining_sessions(id);
+ALTER TABLE checkout_promotion_redemptions ALTER COLUMN actor_id DROP NOT NULL;
+ALTER TABLE checkout_promotion_redemptions ADD CONSTRAINT coupon_actor_required CHECK(actor_id IS NOT NULL OR guest_session_id IS NOT NULL);
+CREATE INDEX idx_coupon_customer_uses ON checkout_promotion_redemptions(tenant_id,promotion_id,customer_phone) WHERE status IN ('RESERVED','REDEEMED');
+CREATE INDEX idx_coupon_customer_paid_visits ON restaurant_orders(tenant_id,customer_phone,table_visit_id) WHERE status='SERVED';

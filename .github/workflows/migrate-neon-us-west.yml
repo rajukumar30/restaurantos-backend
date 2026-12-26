@@ -28,13 +28,16 @@ jobs:
           docker run --rm --network host \
             -e SOURCE_DATABASE_URL -e TARGET_DATABASE_URL \
             postgres:18 bash -euo pipefail -c '
+              umask 077
+              backup_dir=$(mktemp -d)
+              trap "rm -rf -- \"$backup_dir\"" EXIT
               source_count=$(psql "$SOURCE_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'' AND table_type = '\''BASE TABLE'\''")
               target_count=$(psql "$TARGET_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'' AND table_type = '\''BASE TABLE'\''")
               echo "Source tables: $source_count; target tables: $target_count"
               test "$source_count" -gt 0 || { echo "Source has no tables"; exit 1; }
               test "$target_count" -eq 0 || { echo "Destination is not empty; refusing to overwrite"; exit 1; }
-              pg_dump --dbname="$SOURCE_DATABASE_URL" --format=custom --no-owner --no-acl --file=/tmp/krlio.dump
-              pg_restore --dbname="$TARGET_DATABASE_URL" --no-owner --no-acl --exit-on-error --single-transaction /tmp/krlio.dump
+              pg_dump --dbname="$SOURCE_DATABASE_URL" --format=custom --no-owner --no-acl --file="$backup_dir/database.dump"
+              pg_restore --dbname="$TARGET_DATABASE_URL" --no-owner --no-acl --exit-on-error --single-transaction "$backup_dir/database.dump"
               restored_count=$(psql "$TARGET_DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'' AND table_type = '\''BASE TABLE'\''")
               echo "Restored tables: $restored_count"
               test "$restored_count" = "$source_count"

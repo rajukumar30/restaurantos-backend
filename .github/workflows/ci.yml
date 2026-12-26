@@ -1,0 +1,42 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main, develop, "chore/**", "feature/**"]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: isolated
+          POSTGRES_USER: orvilo
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ORVILO_TEST_DATABASE: jdbc:postgresql://localhost:5432/isolated
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan tracked files for secrets
+        run: |
+          set -euo pipefail
+          scan_dir=$(mktemp -d)
+          trap 'rm -rf -- "$scan_dir"' EXIT
+          git archive HEAD | tar -x -C "$scan_dir"
+          docker run --rm --network none --volume "$scan_dir:/source:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 --no-banner --verbose /source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile and test
+        run: mvn -B verify
+      - name: Verify synthetic backup and restore
+        run: docker exec -i "${{ job.services.postgres.id }}" bash -s < .github/scripts/verify-backup-restore.sh
