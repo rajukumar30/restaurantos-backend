@@ -1,6 +1,6 @@
-# RestaurantOS Backend
+# Orvilo Backend
 
-Spring Boot modular monolith for the RestaurantOS multi-tenant restaurant platform.
+Spring Boot modular monolith for the Orvilo multi-tenant restaurant platform.
 
 ## Stack
 - Java 21
