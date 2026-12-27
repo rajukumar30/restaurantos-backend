@@ -27,6 +27,11 @@ public class AuthDao {
   return Boolean.TRUE.equals(jdbc.queryForObject(
    "SELECT EXISTS(SELECT 1 FROM revoked_workspace_sessions WHERE session_id=?)",Boolean.class,sessionId));
  }
+ /** True when the person's password was replaced after this session was issued. */
+ public boolean passwordReplacedSince(UUID userId,Instant issuedAt){
+  return Boolean.TRUE.equals(jdbc.queryForObject(
+   "SELECT EXISTS(SELECT 1 FROM app_users WHERE id=? AND sessions_valid_from>?)",Boolean.class,userId,Timestamp.from(issuedAt)));
+ }
  public void revokeSession(UUID sessionId,Instant expiresAt){
   jdbc.update("""
    INSERT INTO revoked_workspace_sessions(session_id,expires_at)

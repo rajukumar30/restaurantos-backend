@@ -5,6 +5,10 @@ import com.restaurantos.modules.staff.TenantAccessService;
 import com.restaurantos.modules.staff.dto.StaffAdminDto.*;
 import com.restaurantos.modules.staff.repository.StaffAdministrationDao;
 import com.restaurantos.modules.staff.service.StaffAdministrationService;
+import com.restaurantos.modules.auth.PasswordRules;
+import com.restaurantos.modules.auth.service.PasswordService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.Authentication;
@@ -16,14 +20,17 @@ import java.util.*;
 
 @Service
 public class StaffAdministrationServiceImpl implements StaffAdministrationService {
+    private static final Logger log = LoggerFactory.getLogger(StaffAdministrationServiceImpl.class);
     private static final List<String> ROLES = List.of("MANAGER", "KITCHEN", "CASHIER", "WAITER", "STAFF");
     private final StaffAdministrationDao dao;
     private final PasswordEncoder encoder;
     private final TenantAccessService access;
     private final PlatformSubscriptionDao subscriptions;
+    private final PasswordService passwords;
     public StaffAdministrationServiceImpl(StaffAdministrationDao dao, PasswordEncoder encoder,
-                                          TenantAccessService access, PlatformSubscriptionDao subscriptions) {
-        this.dao = dao; this.encoder = encoder; this.access = access; this.subscriptions = subscriptions;
+                                          TenantAccessService access, PlatformSubscriptionDao subscriptions,
+                                          PasswordService passwords) {
+        this.dao = dao; this.encoder = encoder; this.access = access; this.subscriptions = subscriptions; this.passwords = passwords;
     }
 
     @Override @Transactional(readOnly = true)
@@ -42,6 +49,7 @@ public class StaffAdministrationServiceImpl implements StaffAdministrationServic
         if ("MANAGER".equals(roleKey) && !access.hasTenantWidePermission(auth, tenantId, "staff:manage")) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a tenant owner can assign the manager role.");
         }
+        PasswordRules.require(req.temporaryPassword());
         subscriptions.lockTenant(tenantId);
         if (dao.emailExists(req.email().trim())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -114,6 +122,18 @@ public class StaffAdministrationServiceImpl implements StaffAdministrationServic
         }
         return dao.list(tenantId,req.branchId(),false).stream().filter(p->p.userId().equals(userId)).findFirst()
             .orElseThrow(()->new ResponseStatusException(HttpStatus.CONFLICT,"Staff account could not be refreshed."));
+    }
+
+    @Override @Transactional
+    public void resetPassword(UUID tenantId, UUID userId, ResetStaffPassword req, Authentication auth) {
+        UUID actor = access.requirePermission(auth, tenantId, req.branchId(), "staff:manage");
+        if (!access.hasTenantWidePermission(auth, tenantId, "staff:manage") || userId.equals(actor))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only restaurant owners can reset other staff passwords.");
+        // Excludes owners, platform administrators and accounts shared with another restaurant.
+        dao.lockEditableMembership(tenantId, req.branchId(), userId).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.FORBIDDEN, "This account is protected, shared across workspaces, or not assigned to this branch."));
+        passwords.assign(userId, req.temporaryPassword());
+        log.info("Security event action=STAFF_PASSWORD_RESET tenantId={} actorId={} userId={}", tenantId, actor, userId);
     }
 
     private void requireFreeSeat(UUID tenantId) {

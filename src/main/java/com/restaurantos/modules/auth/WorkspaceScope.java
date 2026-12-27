@@ -26,7 +26,7 @@ public record WorkspaceScope(UUID tenantId, boolean platform, UUID sourceSession
     }
 
     public boolean allowsPath(String path) {
-        if ("/api/v1/auth/logout".equals(path)) return true;
+        if ("/api/v1/auth/logout".equals(path) || "/api/v1/auth/password/change".equals(path)) return true;
         if (platform) return path.equals("/api/v1/platform") || path.startsWith("/api/v1/platform/");
         var match = TENANT_PATH.matcher(path);
         return match.matches() && tenantId.equals(UUID.fromString(match.group(1)));

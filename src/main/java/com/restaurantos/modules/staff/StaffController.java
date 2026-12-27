@@ -32,4 +32,10 @@ public class StaffController {
          @Valid @RequestBody UpdateStaffRequest request,Authentication authentication){
         return ApiResponse.success("Staff updated",service.update(tenantId,userId,request,authentication));
     }
+    @PostMapping("/{userId}/password")
+    public ApiResponse<Void> resetPassword(@PathVariable UUID tenantId, @PathVariable UUID userId,
+                                           @Valid @RequestBody ResetStaffPassword request, Authentication authentication) {
+        service.resetPassword(tenantId, userId, request, authentication);
+        return ApiResponse.success("Temporary password set", null);
+    }
 }

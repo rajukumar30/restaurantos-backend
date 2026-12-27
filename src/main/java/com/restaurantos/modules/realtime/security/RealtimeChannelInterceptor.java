@@ -138,7 +138,8 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
                 if (scope != null && (scope.platform() || privileged ||
                         !auth.activeWorkspaceMembership(userId, scope.tenantId())))
                     throw new SecurityException("Workspace scope denied");
-                if (auth.revokedSession(session.id()) ||
+                Instant issuedAt = JwtService.issuedAt(claims);
+                if (auth.passwordReplacedSince(userId, issuedAt) || auth.revokedSession(session.id()) ||
                         (scope != null && auth.revokedSession(scope.sourceSessionId())))
                     throw new SecurityException("Session revoked");
                 if (!admins.active(userId) && auth.activeMemberships(userId).isEmpty())
@@ -149,12 +150,13 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
                 long expiresAt = expiration.getTime();
                 headers.getSessionAttributes().put("jwtExpiresAt", expiresAt);
                 headers.getSessionAttributes().put("workspaceSessionId", session.id());
+                headers.getSessionAttributes().put("jwtIssuedAt", issuedAt);
                 if (privileged) headers.getSessionAttributes().put("platformMfa", enrollmentId);
                 var principal = new UsernamePasswordAuthenticationToken(userId, null, List.of());
                 headers.setUser(principal);
                 Map<String, Object> sessionAttributes = privileged
-                        ? Map.<String, Object>of("jwtExpiresAt", expiresAt, "workspaceSessionId", session.id(), "platformMfa", enrollmentId)
-                        : Map.<String, Object>of("jwtExpiresAt", expiresAt, "workspaceSessionId", session.id());
+                        ? Map.<String, Object>of("jwtExpiresAt", expiresAt, "jwtIssuedAt", issuedAt, "workspaceSessionId", session.id(), "platformMfa", enrollmentId)
+                        : Map.<String, Object>of("jwtExpiresAt", expiresAt, "jwtIssuedAt", issuedAt, "workspaceSessionId", session.id());
                 if (scope != null) {
                     headers.getSessionAttributes().put("workspaceScope", scope);
                     var scoped = new java.util.HashMap<>(sessionAttributes);
@@ -203,7 +205,9 @@ public class RealtimeChannelInterceptor implements ChannelInterceptor {
             if (!(expiresAt instanceof Long expiry) || expiry <= System.currentTimeMillis())
                 throw new SecurityException("Session expired; reconnect required");
             Object workspaceSession = headers.getSessionAttributes().get("workspaceSessionId");
-            if (!(workspaceSession instanceof UUID id) || auth.revokedSession(id))
+            if (!(workspaceSession instanceof UUID id) || auth.revokedSession(id)
+                    || !(headers.getSessionAttributes().get("jwtIssuedAt") instanceof Instant issuedAt)
+                    || auth.passwordReplacedSince(userId, issuedAt))
                 throw new SecurityException("Session revoked");
             if (headers.getSessionAttributes().get("platformMfa") instanceof String enrollment
                     && (!admins.active(userId) || !adminMfa.authorizes(userId, enrollment)))

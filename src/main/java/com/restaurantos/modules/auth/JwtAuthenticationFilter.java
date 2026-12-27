@@ -42,7 +42,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 UUID userId = UUID.fromString(claims.getSubject());
                 JwtService.Session session = JwtService.session(claims);
                 WorkspaceScope scope = WorkspaceScope.from(claims);
-                if (authDao.revokedSession(session.id()) ||
+                if (authDao.passwordReplacedSince(userId, JwtService.issuedAt(claims)) ||
+                        authDao.revokedSession(session.id()) ||
                         (scope != null && authDao.revokedSession(scope.sourceSessionId()))) {
                     SecurityContextHolder.clearContext();
                     response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Session revoked");

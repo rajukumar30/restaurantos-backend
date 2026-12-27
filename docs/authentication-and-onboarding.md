@@ -66,7 +66,7 @@ This operation creates a tenant, its first branch, an owner user, tenant and bra
 
 ## Current scope and security notes
 
-- Login currently issues signed JWT access tokens. Refresh-token rotation, password reset, email verification, rate limiting, audit events and account recovery are not implemented yet.
+- Login issues signed JWT access tokens. Password change and recovery are described in `DEPLOYMENT.md`. Email address verification is not implemented yet.
 - Tenant users can sign in, but restaurant-facing APIs and fine-grained role/permission enforcement are the next implementation step.
 - The frontend hides platform onboarding from non-admin users, but backend authorization is the actual security boundary.
 - The initial owner password is provisioned by the platform administrator. A secure invite/password-setup flow should replace this for production onboarding.

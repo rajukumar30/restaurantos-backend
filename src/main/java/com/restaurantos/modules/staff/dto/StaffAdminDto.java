@@ -13,6 +13,9 @@ public final class StaffAdminDto {
         @NotBlank @Size(min=12,max=100) String temporaryPassword,
         @NotNull UUID branchId,
         @NotBlank @Size(max=40) String roleKey) {}
+    public record ResetStaffPassword(@NotNull UUID branchId, @NotBlank @Size(min=12,max=100) String temporaryPassword) {
+        @Override public String toString() { return "ResetStaffPassword[REDACTED]"; }
+    }
     public record StaffMember(UUID userId, String name, String email, String phone,
                               String accountStatus, String roles, String branches, boolean canRecordManualPayment) {}
     public record StaffCreated(UUID userId, UUID tenantUserId, UUID branchId,

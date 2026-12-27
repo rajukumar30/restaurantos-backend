@@ -19,7 +19,8 @@ class StaffAdministrationServiceImplTest {
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
     private final TenantAccessService access = mock(TenantAccessService.class);
     private final PlatformSubscriptionDao subscriptions = mock(PlatformSubscriptionDao.class);
-    private final StaffAdministrationServiceImpl service = new StaffAdministrationServiceImpl(dao,encoder,access,subscriptions);
+    private final com.restaurantos.modules.auth.service.PasswordService passwords = mock(com.restaurantos.modules.auth.service.PasswordService.class);
+    private final StaffAdministrationServiceImpl service = new StaffAdministrationServiceImpl(dao,encoder,access,subscriptions,passwords);
     private final UUID tenant = UUID.randomUUID(), branch = UUID.randomUUID();
     private final UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(UUID.randomUUID(),null);
     private InviteStaffRequest req(String role) {
@@ -60,6 +61,23 @@ class StaffAdministrationServiceImplTest {
         var sequence = inOrder(access,dao);
         sequence.verify(access).requirePermission(auth,tenant,branch,"staff:read");
         sequence.verify(dao).list(tenant,branch,false);
+    }
+    @Test void passwordResetRequiresTenantWideManagementAndAnotherEditableAccount() {
+        UUID user = UUID.randomUUID();
+        var request = new ResetStaffPassword(branch, "synthetic-temporary");
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+            () -> service.resetPassword(tenant, user, request, auth)).getStatusCode());
+        when(access.hasTenantWidePermission(auth, tenant, "staff:manage")).thenReturn(true);
+        when(access.requirePermission(auth, tenant, branch, "staff:manage")).thenReturn(user);
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+            () -> service.resetPassword(tenant, user, request, auth)).getStatusCode());
+        when(access.requirePermission(auth, tenant, branch, "staff:manage")).thenReturn(UUID.randomUUID());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+            () -> service.resetPassword(tenant, user, request, auth)).getStatusCode());
+        verifyNoInteractions(passwords);
+        when(dao.lockEditableMembership(tenant, branch, user)).thenReturn(Optional.of(UUID.randomUUID()));
+        service.resetPassword(tenant, user, request, auth);
+        verify(passwords).assign(user, "synthetic-temporary");
     }
     @Test void editRequiresTenantWideManagement(){
         UUID user=UUID.randomUUID();

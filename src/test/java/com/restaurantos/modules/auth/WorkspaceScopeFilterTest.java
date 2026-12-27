@@ -34,6 +34,12 @@ class WorkspaceScopeFilterTest {
         assertEquals(200, request(filter, token, "/api/v1/tenants/" + tenant + "/orders"));
         assertEquals(403, request(filter, token, "/api/v1/tenants/" + other + "/orders"));
         assertEquals(403, request(filter, token, "/api/v1/platform/audit"));
+        assertEquals(200, request(filter, token, "/api/v1/auth/password/change"));
+        assertEquals(403, request(filter, identity, "/api/v1/auth/password/change"));
+        when(dao.passwordReplacedSince(eq(user), any())).thenReturn(true);
+        assertEquals(401, request(filter, token, "/api/v1/tenants/" + tenant + "/orders"));
+        assertEquals(401, request(filter, identity, "/api/v1/auth/workspace/issue"));
+        when(dao.passwordReplacedSince(eq(user), any())).thenReturn(false);
         when(dao.activeWorkspaceMembership(user, tenant)).thenReturn(false);
         assertEquals(403, request(filter, token, "/api/v1/tenants/" + tenant + "/orders"));
         when(dao.revokedSession(source.id())).thenReturn(true);

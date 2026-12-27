@@ -71,9 +71,18 @@ Store the `PICKUP_CONTACT_KEYS` JSON in a managed secret store. In Azure, resolv
 4. Confirm the source key count reaches zero, review unexpected key IDs, then disable the rotation schedule. Keep the previous key recoverable for as long as a retained backup or recovery copy can still contain ciphertext written with it.
 5. Rehearse recovery using an isolated database restore and the matching key IDs from the managed store. Verify both authorized reads and rejection when a required historical key is unavailable. Keep the recovered key available only to the authorized recovery environment. Record the result with the data and backup owners before retiring a previous key or managed secret version.
 
+## Password change and recovery
+
+- Every signed-in person can use **Change password** in their workspace menu. A change or reset signs that person out on every device.
+- An owner can set a new temporary password for staff under **Team & access > Edit > Reset password**.
+- A platform administrator can create a one-time owner reset link, valid for 24 hours, on the restaurant's profile page. The action is recorded in the platform audit log. Confirm who is asking before sharing it.
+- **Forgot your password?** sends a one-time link valid for 30 minutes. It stays unavailable, with a clear message, until all of these are set on the backend: `PASSWORD_RESET_EMAIL_ENABLED=true`, `PASSWORD_RESET_EMAIL_FROM`, `SPRING_MAIL_HOST`, `SPRING_MAIL_USERNAME` and `SPRING_MAIL_PASSWORD`. `SMTP_PORT` defaults to 587 with STARTTLS required.
+- Links open `https://<RESTAURANTOS_TENANT_BASE_DOMAIN>/reset-password`. Set `PASSWORD_RESET_LINK_ORIGIN` if the public site is served elsewhere.
+- Platform administrators can change their password while signed in, but cannot recover it by email or link. Use the organization's recovery procedure.
+
 ## Verify sign-in abuse controls
 
-- Staff and platform sign-in allow up to 12 attempts for a case-insensitive email and 1,200 attempts total per running backend in a five-minute window. Excess requests receive HTTP 429 and a `Retry-After` header before password verification. The process keeps short-lived keyed digests in memory. Rate-limit events contain only the action, rule, and window, with one event per rule per window.
+- In a five-minute window, sign-in allows 12 attempts per network and account, 100 per network, and 100 per account across all networks. Password change, reset requests and reset links use the same limits. Excess requests receive HTTP 429 and a `Retry-After` header before password verification. The process keeps short-lived keyed digests in memory. Rate-limit events contain only the action, rule, and window, with one event per rule per window.
 - Monitor `action=LOGIN_THROTTLED` in the release log collector. Verify log routing in the deployed environment. The limits apply per process. For a multi-instance rollout, verify a shared ingress or application limit before relying on consistent cross-instance enforcement.
 - Workspace authentication uses an Authorization bearer header. Guest sessions supplied as credentials also use explicit headers. Review CSRF protection and add tests if a flow starts using browser cookies for authentication.
 - Both application pipelines scan tracked files in the checked-out revision with redacted output. This check covers the files eligible for deployment. Review historical exposures separately and rotate any affected credentials.

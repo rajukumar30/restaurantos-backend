@@ -16,6 +16,16 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  # Email stays off until SPRING_MAIL_HOST, SPRING_MAIL_USERNAME and SPRING_MAIL_PASSWORD are set.
+  mail:
+    port: ${SMTP_PORT:587}
+    properties:
+      mail.smtp.auth: ${SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${SMTP_STARTTLS:true}
+      mail.smtp.starttls.required: ${SMTP_STARTTLS:true}
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
 
 server:
   port: ${PORT:8080}
@@ -32,6 +42,10 @@ management:
     health:
       probes:
         enabled: true
+  # A mail provider outage must not make the host restart or stop routing to the API.
+  health:
+    mail:
+      enabled: false
 
 logging:
   level:
@@ -56,6 +70,11 @@ restaurantos:
     admin-email: ${PLATFORM_ADMIN_EMAIL:}
     admin-password: ${PLATFORM_ADMIN_PASSWORD:}
     admin-name: ${PLATFORM_ADMIN_NAME:Platform Administrator}
+  password-reset:
+    email-enabled: ${PASSWORD_RESET_EMAIL_ENABLED:false}
+    email-from: ${PASSWORD_RESET_EMAIL_FROM:}
+    # Defaults to https://<tenant-base-domain>, where the public site serves /reset-password.
+    link-origin: ${PASSWORD_RESET_LINK_ORIGIN:}
   identity:
     enabled: ${RESTAURANTOS_IDENTITY_ENABLED:false}
   tenant-base-domain: ${RESTAURANTOS_TENANT_BASE_DOMAIN:orvilo.byraju.in}

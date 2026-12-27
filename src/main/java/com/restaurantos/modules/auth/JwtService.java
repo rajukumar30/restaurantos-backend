@@ -129,6 +129,11 @@ public class JwtService {
         return claims;
     }
 
+    /** A token without an issue time is treated as older than any password change. */
+    public static Instant issuedAt(Claims claims) {
+        return claims.getIssuedAt() == null ? Instant.EPOCH : claims.getIssuedAt().toInstant();
+    }
+
     public static Session session(Claims claims) {
         Instant expiry = claims.getExpiration().toInstant();
         String source = claims.get("workspaceSource", String.class);
