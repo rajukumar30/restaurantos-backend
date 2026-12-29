@@ -20,7 +20,7 @@ public class OwnerAnalyticsDao {
    WITH o AS (
     SELECT (created_at AT TIME ZONE ?)::date AS day,
      count(*) FILTER(WHERE status<>'CANCELLED') AS orders,count(*) FILTER(WHERE status='CANCELLED') AS cancelled,
-     coalesce(sum(total_amount) FILTER(WHERE status<>'CANCELLED'),0) AS value
+     coalesce(sum(total_amount-COALESCE(gst_tax,0)) FILTER(WHERE status<>'CANCELLED'),0) AS value
     FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND created_at>=? AND created_at<? GROUP BY 1
    ), p AS (
     SELECT (created_at AT TIME ZONE ?)::date AS day,sum(amount) AS collected

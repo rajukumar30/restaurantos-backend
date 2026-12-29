@@ -75,7 +75,7 @@ public class GrowthDao {
    WITH grouped AS (
     SELECT customer_phone,count(*) AS orders,count(DISTINCT coalesce(o.table_visit_id,o.id)) AS visits,
      count(DISTINCT v.id) FILTER(WHERE v.floor_paid_at IS NOT NULL AND v.status IN ('PAID','CLOSED') AND o.status='SERVED') AS paid_visits,
-     sum(o.total_amount) AS value,max(o.created_at) AS last_at,
+     sum(o.total_amount-COALESCE(o.gst_tax,0)) AS value,max(o.created_at) AS last_at,
      (array_agg(customer_name ORDER BY o.created_at DESC,o.id DESC))[1] AS name
     FROM restaurant_orders o LEFT JOIN table_visits v ON v.id=o.table_visit_id AND v.tenant_id=o.tenant_id AND v.branch_id=o.branch_id
     WHERE o.tenant_id=? AND o.status<>'CANCELLED' AND o.created_at>=now()-interval '365 days'

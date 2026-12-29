@@ -96,6 +96,8 @@ public class OrderPlacementServiceImpl implements OrderPlacementService {
   dao.createOrderItems(table.tenantId(),orderId,lines);
   var payload=Map.of("tableId",table.tableId().toString());
   if("AWAITING_PAYMENT".equals(status)){
+   BigDecimal tax=dao.addPrepaidGst(table,visitId,orderId,total);
+   if(tax!=null)total=total.add(tax);
    events.publishBillingAfterCommit(new RealtimeEvent(UUID.randomUUID(),"BILL_CHANGED",table.tenantId(),table.branchId(),visitId,1,java.time.Instant.now(),payload));
   }else{
    events.publishAfterCommit(new RealtimeEvent(UUID.randomUUID(),"ORDER_CREATED",table.tenantId(),table.branchId(),orderId,1,java.time.Instant.now(),payload));

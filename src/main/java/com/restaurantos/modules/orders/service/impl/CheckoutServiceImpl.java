@@ -1,5 +1,6 @@
 package com.restaurantos.modules.orders.service.impl;
 import com.restaurantos.modules.orders.dto.CheckoutDto.*;
+import com.restaurantos.modules.gst.GstAmounts;
 import com.restaurantos.modules.orders.repository.CheckoutDao;
 import com.restaurantos.modules.orders.service.CheckoutService;
 import com.restaurantos.modules.orders.service.VisitBillingAccess;
@@ -24,7 +25,16 @@ public class CheckoutServiceImpl implements CheckoutService{
  private ResponseStatusException conflict(String s){return new ResponseStatusException(HttpStatus.CONFLICT,s);}
  private Scope scope(UUID tenant,UUID branch,UUID visit){return dao.scope(tenant,branch,visit).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Bill not found"));}
  private void notify(Scope s){events.publishBillingAfterCommit(new RealtimeEvent(UUID.randomUUID(),"BILL_CHANGED",s.tenant(),s.branch(),s.visit(),1,Instant.now(),Map.of("tableId",s.table().toString())));}
- private void begin(Scope s){var b=dao.bill(s);if(b.disputes()>0)throw conflict("An order is disputed. Staff must review it before payment.");if("PAYMENT_PENDING".equals(b.status()))return;if(!"OPEN".equals(b.status())||b.orderCount()==0||b.unfinished()!=0||b.due().signum()<=0)throw conflict("All orders must be served and an outstanding balance must exist before checkout.");if(dao.hasPendingReview(s))throw conflict("Resolve pending order reviews before starting checkout.");dao.begin(s,b);notify(s);}
+ private void begin(Scope s){var b=dao.bill(s);if(b.disputes()>0)throw conflict("An order is disputed. Staff must review it before payment.");if("PAYMENT_PENDING".equals(b.status()))return;if(!"OPEN".equals(b.status())||b.orderCount()==0||b.unfinished()!=0||b.due().signum()<=0)throw conflict("All orders must be served and an outstanding balance must exist before checkout.");if(dao.hasPendingReview(s))throw conflict("Resolve pending order reviews before starting checkout.");if(addGst(s))b=dao.bill(s);dao.begin(s,b);notify(s);}
+ // Tax is worked out once on the discounted bill, then shared across its orders so payments still match each order.
+ private boolean addGst(Scope s){
+  var profile=dao.gst(s).filter(p->p.taxAdded()).orElse(null);if(profile==null)return false;
+  var rows=dao.untaxedOrders(s);var taxable=rows.stream().map(GrossOrder::amount).reduce(BigDecimal.ZERO,BigDecimal::add);
+  if(taxable.signum()==0)return false;
+  var shares=allocateDiscount(rows,taxable,GstAmounts.rupees(GstAmounts.added(GstAmounts.paise(taxable),profile.rate()).tax()));
+  for(int i=0;i<rows.size();i++)dao.addGst(s,rows.get(i).orderId(),shares.get(i));
+  return true;
+ }
  @Transactional(readOnly=true)
  public Detail guestVisit(Scope s){features.require(s.tenant(),"GUEST_ORDERING");return dao.detail(s);}
  @Transactional(readOnly=true)
@@ -32,7 +42,7 @@ public class CheckoutServiceImpl implements CheckoutService{
  @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
  public Detail detail(UUID tenant,UUID branch,UUID visit,Authentication auth){billingAccess.requireCheckoutOperator(tenant,branch,auth);return dao.detail(scope(tenant,branch,visit));}
  @Transactional
- public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){UUID actor=start?billingAccess.requireCheckoutOperator(tenant,branch,auth):billingAccess.requireStaff(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)return beginRequested(s,actor,null);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
+ public Detail change(UUID tenant,UUID branch,UUID visit,boolean start,Authentication auth){UUID actor=start?billingAccess.requireCheckoutOperator(tenant,branch,auth):billingAccess.requireStaff(tenant,branch,auth);var s=scope(tenant,branch,visit);dao.lock(s);if(start)return beginRequested(s,actor,null);else{if(!"PAYMENT_PENDING".equals(dao.bill(s).status()))throw conflict("Bill is not awaiting payment");dao.releaseGst(s);dao.releaseCoupon(s);dao.resume(s);notify(s);}return dao.detail(s);}
  private Detail beginRequested(Scope s,UUID actor,UUID session){
   var b=dao.bill(s);if(!"OPEN".equals(b.status())){begin(s);return dao.detail(s);}
   if(b.paid().signum()>0){begin(s);return dao.detail(s);}
@@ -112,7 +122,7 @@ public class CheckoutServiceImpl implements CheckoutService{
   catch(org.springframework.dao.DuplicateKeyException duplicate){throw conflict("This payment key or transaction reference has already been recorded. Refresh the bill.");}
   boolean first=true;
   for(var a:allocations)if(a.due().signum()>0){dao.allocate(s,a,method,first?ref:null,actor);first=false;}
-  dao.redeemCoupon(s);dao.settle(s);notify(s);return dao.detail(s);
+  dao.redeemCoupon(s);dao.settle(s);dao.issueInvoice(s);notify(s);return dao.detail(s);
  }
  private void validateTender(String method,String ref){
   if(!Set.of("CASH","UPI","CARD").contains(method)||(!"CASH".equals(method)&&ref==null))
@@ -167,6 +177,7 @@ public class CheckoutServiceImpl implements CheckoutService{
    throw conflict("Payment balances changed. Refresh the bill.");
   dao.begin(s,b);
   dao.settle(s);
+  dao.issueInvoice(s);
   notify(s);
   return dao.detail(s);
  }

@@ -30,7 +30,7 @@ public class OrderSecurityDao{
  """,(r,i)->new Scope(r.getObject(1,UUID.class),r.getObject(2,UUID.class),r.getObject(3,UUID.class),r.getObject(4,UUID.class)),qr).stream().findFirst();}
  public int unverifiedSessions(UUID visit){return jdbc.queryForObject("SELECT COUNT(*) FROM dining_sessions WHERE visit_id=? AND NOT verified AND revoked_at IS NULL AND expires_at>NOW()",Integer.class,visit);}
  public void join(UUID id,UUID visit,String hash,Instant expiry){jdbc.update("INSERT INTO dining_sessions(id,visit_id,token_hash,expires_at,verified) VALUES(?,?,?,?,FALSE)",id,visit,hash,Timestamp.from(expiry));}
- public BigDecimal unverifiedTotal(UUID visit){return jdbc.queryForObject("SELECT COALESCE(SUM(total_amount),0) FROM restaurant_orders WHERE table_visit_id=? AND express_unverified",BigDecimal.class,visit);}
+ public BigDecimal unverifiedTotal(UUID visit){return jdbc.queryForObject("SELECT COALESCE(SUM(total_amount-COALESCE(gst_tax,0)),0) FROM restaurant_orders WHERE table_visit_id=? AND express_unverified",BigDecimal.class,visit);}
  public void markUnverified(Visit v,UUID order){jdbc.update("UPDATE restaurant_orders SET express_unverified=TRUE WHERE id=? AND tenant_id=? AND branch_id=? AND table_visit_id=?",order,v.scope().tenant(),v.scope().branch(),v.scope().visit());}
  public int recentRequests(UUID visit){return jdbc.queryForObject("SELECT COUNT(*) FROM order_review_requests WHERE visit_id=? AND created_at>NOW()-INTERVAL '1 minute'",Integer.class,visit);}
  public int pending(UUID visit){return jdbc.queryForObject("SELECT COUNT(*) FROM order_review_requests WHERE visit_id=? AND status='PENDING' AND expires_at>NOW()",Integer.class,visit);}

@@ -1,4 +1,6 @@
 package com.restaurantos.modules.orders.repository;
+import com.restaurantos.modules.gst.GstAmounts;
+import com.restaurantos.modules.gst.GstDao;
 import com.restaurantos.modules.orders.entity.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -6,8 +8,8 @@ import java.util.*;
 import java.math.BigDecimal;
 @Repository
 public class OrderPlacementDao {
- private final JdbcTemplate jdbc;
- public OrderPlacementDao(JdbcTemplate jdbc){this.jdbc=jdbc;}
+ private final JdbcTemplate jdbc;private final GstDao gst;
+ public OrderPlacementDao(JdbcTemplate jdbc){this.jdbc=jdbc;this.gst=new GstDao(jdbc);}
  public List<QrTable> findActiveTable(String qrToken){
   return jdbc.query("""
    SELECT rt.id AS table_id,rt.tenant_id,rt.branch_id,rt.display_name
@@ -84,7 +86,7 @@ public class OrderPlacementDao {
  }
  public String createOrder(UUID orderId,String orderNumber,QrTable table,UUID visitId,
                          String name,String phone,String notes,BigDecimal total,String key,String requestHash){
-  return jdbc.queryForObject("""
+  String status=jdbc.queryForObject("""
    INSERT INTO restaurant_orders
     (id,tenant_id,branch_id,table_id,order_number,customer_name,notes,total_amount,customer_phone,table_visit_id,idempotency_key,request_hash,status)
    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ? > 0 AND EXISTS(
@@ -93,6 +95,16 @@ public class OrderPlacementDao {
    RETURNING status
    """,String.class,orderId,table.tenantId(),table.branchId(),table.tableId(),orderNumber,name,notes,total,phone,visitId,key,requestHash,
    total,table.tenantId(),table.branchId());
+  gst.attachToVisit(table.tenantId(),table.branchId(),visitId,orderId);
+  return status;
+ }
+ /** GST to collect with an order that is paid before preparation; null when none is added. */
+ public BigDecimal addPrepaidGst(QrTable table,UUID visitId,UUID orderId,BigDecimal total){
+  return gst.forVisit(table.tenantId(),visitId).filter(p->p.taxAdded()).map(p->{
+   var tax=GstAmounts.rupees(GstAmounts.added(GstAmounts.paise(total),p.rate()).tax());
+   jdbc.update("UPDATE restaurant_orders SET total_amount=total_amount+?,gst_tax=? WHERE tenant_id=? AND id=? AND gst_tax IS NULL",tax,tax,table.tenantId(),orderId);
+   return tax;
+  }).orElse(null);
  }
  public void requestCoupon(QrTable table,UUID order,String code){
   if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 "+com.restaurantos.modules.growth.repository.PromotionAvailability.FROM+" AND p.code=?)",Boolean.class,table.branchId(),table.tenantId(),code)))throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"Coupon is unavailable or expired. Remove it to continue ordering.");

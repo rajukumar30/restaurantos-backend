@@ -8,8 +8,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 @Repository
 public class CheckoutDao{
- private final JdbcTemplate jdbc;
- public CheckoutDao(JdbcTemplate jdbc){this.jdbc=jdbc;}
+ private final JdbcTemplate jdbc;private final com.restaurantos.modules.gst.GstDao gst;
+ public CheckoutDao(JdbcTemplate jdbc){this.jdbc=jdbc;this.gst=new com.restaurantos.modules.gst.GstDao(jdbc);}
  private static final String FROM="""
  FROM table_visits v JOIN restaurant_tables rt ON rt.id=v.table_id AND rt.tenant_id=v.tenant_id AND rt.branch_id=v.branch_id
  LEFT JOIN branch_checkout_settings m ON m.tenant_id=v.tenant_id AND m.branch_id=v.branch_id
@@ -47,7 +47,7 @@ public class CheckoutDao{
  public Detail detail(Scope s){return new Detail(bill(s),jdbc.query("""
  SELECT o.order_number,i.item_name,i.quantity,i.line_total FROM restaurant_orders o JOIN restaurant_order_items i ON i.tenant_id=o.tenant_id AND i.order_id=o.id
  WHERE o.tenant_id=? AND o.branch_id=? AND o.table_visit_id=? AND o.status<>'CANCELLED' ORDER BY o.created_at,o.id,i.created_at,i.id
- """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s),requestedCoupons(s),pendingRounds(s));}
+ """,(r,i)->new Line(r.getString(1),r.getString(2),r.getInt(3),r.getBigDecimal(4)),s.tenant(),s.branch(),s.visit()),disputes(s),discount(s),requestedCoupons(s),pendingRounds(s),gst.bill(s.tenant(),s.visit()).orElse(null));}
  public List<PendingRound> pendingRounds(Scope s){
   return jdbc.query("""
    SELECT id,order_number,total_amount FROM restaurant_orders
@@ -147,6 +147,23 @@ public class CheckoutDao{
  public void discountOrder(Scope s,UUID order,BigDecimal amount){
   if(jdbc.update("UPDATE restaurant_orders SET total_amount=total_amount-?,checkout_discount=? WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND id=? AND status='SERVED' AND checkout_discount=0 AND total_amount>=?",amount,amount,s.tenant(),s.branch(),s.visit(),order,amount)!=1)throw new IllegalStateException("Order changed during discount");
  }
+ public Optional<com.restaurantos.modules.gst.GstDto.Profile> gst(Scope s){return gst.forVisit(s.tenant(),s.visit());}
+ public void issueInvoice(Scope s){gst.issueForVisit(s.tenant(),s.branch(),s.visit());}
+ public List<GrossOrder> untaxedOrders(Scope s){
+  return jdbc.query("""
+   SELECT id,total_amount FROM restaurant_orders WHERE tenant_id=? AND branch_id=? AND table_visit_id=?
+   AND status='SERVED' AND gst_tax IS NULL ORDER BY id FOR UPDATE
+   """,(r,i)->new GrossOrder(r.getObject(1,UUID.class),r.getBigDecimal(2)),s.tenant(),s.branch(),s.visit());
+ }
+ public void addGst(Scope s,UUID order,BigDecimal tax){
+  if(jdbc.update("UPDATE restaurant_orders SET total_amount=total_amount+?,gst_tax=? WHERE tenant_id=? AND branch_id=? AND table_visit_id=? AND id=? AND status='SERVED' AND gst_tax IS NULL",tax,tax,s.tenant(),s.branch(),s.visit(),order)!=1)throw new IllegalStateException("Order changed while adding GST");
+ }
+ // Prepaid orders keep the GST the guest has already paid.
+ public void releaseGst(Scope s){jdbc.update("""
+  UPDATE restaurant_orders o SET total_amount=total_amount-gst_tax,gst_tax=NULL
+  WHERE o.tenant_id=? AND o.branch_id=? AND o.table_visit_id=? AND o.gst_tax IS NOT NULL
+   AND NOT EXISTS(SELECT 1 FROM restaurant_order_payments p WHERE p.tenant_id=o.tenant_id AND p.branch_id=o.branch_id AND p.order_id=o.id)
+  """,s.tenant(),s.branch(),s.visit());}
  public void releaseCoupon(Scope s){
   var ids=jdbc.query("UPDATE checkout_promotion_redemptions SET status='RELEASED',resolved_at=now() WHERE tenant_id=? AND branch_id=? AND visit_id=? AND status='RESERVED' RETURNING promotion_id",(r,i)->r.getObject(1,UUID.class),s.tenant(),s.branch(),s.visit());
   if(ids.isEmpty())return;

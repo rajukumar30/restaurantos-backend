@@ -3,6 +3,8 @@ package com.restaurantos.modules.pickup;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.restaurantos.modules.growth.service.PromotionAmounts;
+import com.restaurantos.modules.gst.GstAmounts;
+import com.restaurantos.modules.gst.GstDto;
 import com.restaurantos.modules.pickup.PickupDto.*;
 import com.restaurantos.modules.platform.TenantFeatureAccess;
 import com.restaurantos.modules.staff.TenantAccessService;
@@ -29,7 +31,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class PickupService {
     private record Line(Choice choice, MenuItem item, long unitPrice) {}
-    private record PricedQuote(List<Line> lines, Quote quote, UUID promotion) {}
+    private record PricedQuote(List<Line> lines, Quote quote, UUID promotion, GstDto.Profile gst) {}
     private final PickupDao dao;
     private final PickupGateway gateway;
     private final PublicRestaurantMenuService menus;
@@ -60,7 +62,8 @@ public class PickupService {
             throw error(HttpStatus.LOCKED, "This branch has paused pickup orders.");
         }
         features.require(settings.tenantId(), "GUEST_ORDERING");
-        return menus.getMenu(settings.slug(), branch);
+        return menus.getMenu(settings.slug(), branch).withGstExtraRate(dao.gst(settings.tenantId(), branch)
+                .filter(GstDto.Profile::taxAdded).map(GstDto.Profile::rate).orElse(null));
     }
 
     public Checkout checkout(UUID branch, String token, CheckoutRequest request) {
@@ -153,7 +156,9 @@ public class PickupService {
         }
         long amount = subtotal - discount;
         if (amount < 100) throw error(HttpStatus.BAD_REQUEST, "The pickup order total must be at least ₹1.");
-        return new PricedQuote(lines, new Quote(subtotal,discount,amount,code),promotion);
+        var gst = dao.gst(settings.tenantId(), branch).orElse(null);
+        long tax = gst != null && gst.taxAdded() ? GstAmounts.added(amount, gst.rate()).tax() : 0;
+        return new PricedQuote(lines, new Quote(subtotal,discount,amount + tax,code,tax),promotion,gst);
     }
 
     private PickupDao.CheckoutRow prepareQuote(UUID branch, String tokenHash, String cartHash,
@@ -173,6 +178,7 @@ public class PickupService {
                 quote.amountPaise(), contact, orderNotes(request), historyAccount)) {
             return reuseQuote(dao.checkout(tokenHash, true), branch, cartHash, merchant, request);
         }
+        if (priced.gst() != null) dao.setGst(id, priced.gst().id(), quote.gstPaise());
         if (priced.promotion() != null && !dao.reserveCoupon(settings.tenantId(), branch, id, priced.promotion(),
                 code, quote.discountPaise())) {
             throw error(HttpStatus.CONFLICT, "This coupon is no longer available.");

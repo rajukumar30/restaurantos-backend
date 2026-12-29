@@ -27,8 +27,13 @@ public final class PickupDto {
     public record Item(UUID id, String name, int quantity, long unitPricePaise, int prepMinutes, String status) {}
     public record Order(UUID id, String pickupNumber, long amountPaise, Instant paidAt, List<Item> items, String notes,
                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Contact contact,
-                        String couponCode, long discountPaise) {}
-    public record Quote(long subtotalPaise, long discountPaise, long amountPaise, String couponCode) {}
+                        String couponCode, long discountPaise, long gstPaise) {}
+    /** gstPaise is tax added on top of the menu prices; it is zero when prices already include GST. */
+    public record Quote(long subtotalPaise, long discountPaise, long amountPaise, String couponCode, long gstPaise) {
+        public Quote(long subtotalPaise, long discountPaise, long amountPaise, String couponCode) {
+            this(subtotalPaise, discountPaise, amountPaise, couponCode, 0);
+        }
+    }
     public record Checkout(String keyId, String gatewayOrderId, long amountPaise, boolean paid) {}
     public record PaymentReview(String paymentId, String gatewayOrderId, long amountPaise,
                                 String currency, Instant observedAt) {}

@@ -12,7 +12,7 @@ public class DashboardDao {
         var summary = jdbc.queryForObject("""
             SELECT COUNT(*) FILTER (WHERE (o.created_at AT TIME ZONE b.timezone)::date =
                        (NOW() AT TIME ZONE b.timezone)::date) AS orders_today,
-                   COALESCE(SUM(o.total_amount) FILTER (WHERE o.status <> 'CANCELLED'
+                   COALESCE(SUM(o.total_amount-COALESCE(o.gst_tax,0)) FILTER (WHERE o.status <> 'CANCELLED'
                        AND (o.created_at AT TIME ZONE b.timezone)::date =
                        (NOW() AT TIME ZONE b.timezone)::date), 0) AS revenue_today,
                    COUNT(*) FILTER (WHERE o.status IN ('NEW','ACCEPTED','PREPARING')) AS active_orders,
@@ -26,7 +26,7 @@ public class DashboardDao {
                     rs.getLong("ready_orders")), tenantId, branchId);
 
         var sales = jdbc.query("""
-            SELECT d.day::date AS day, COALESCE(SUM(o.total_amount), 0) AS revenue,
+            SELECT d.day::date AS day, COALESCE(SUM(o.total_amount-COALESCE(o.gst_tax,0)), 0) AS revenue,
                    COUNT(o.id) AS orders
             FROM branches b
             CROSS JOIN LATERAL generate_series(

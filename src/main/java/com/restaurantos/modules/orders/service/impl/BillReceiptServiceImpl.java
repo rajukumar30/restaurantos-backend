@@ -105,6 +105,9 @@ public class BillReceiptServiceImpl implements BillReceiptService {
         if (receipt == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Receipt unavailable");
         var items=dao.items(receipt);
         var total=dao.total(receipt);
+        var invoice=dao.invoice(receipt);
+        if (invoice != null) return new ReceiptDownload(invoice.number(),
+            renderer.renderInvoice(invoice,receipt.billNumber(),receipt.tableName(),items,receipt.pickupId()!=null));
         byte[] pdf=receipt.pickupId()!=null
             ? renderer.render(receipt.billNumber(),receipt.tableName(),items,total,true)
             : renderer.render(receipt.billNumber(),receipt.tableName(),items,total);

@@ -16,7 +16,8 @@ public final class CheckoutDto {
  public record Line(String orderNumber,String itemName,int quantity,BigDecimal lineTotal){}
  public record Discount(String code,BigDecimal subtotal,BigDecimal amount){}
  public record PendingRound(UUID orderId,String orderNumber,BigDecimal amount){}
- public record Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount,List<String> requestedCoupons,List<PendingRound> pendingRounds){
+ public record Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount,List<String> requestedCoupons,List<PendingRound> pendingRounds,com.restaurantos.modules.gst.GstDto.BillGst gst){
+ public Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount,List<String> requestedCoupons,List<PendingRound> pendingRounds){this(bill,items,disputes,discount,requestedCoupons,pendingRounds,null);}
  public Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount,List<String> requestedCoupons){this(bill,items,disputes,discount,requestedCoupons,List.of());}public Detail(Bill bill,List<Line> items,List<Dispute> disputes,Discount discount){this(bill,items,disputes,discount,List.of());}public Detail(Bill bill,List<Line> items,List<Dispute> disputes){this(bill,items,disputes,null,List.of());}public Detail(Bill bill,List<Line> items){this(bill,items,List.of(),null,List.of());}}
  public record CouponRequest(@NotNull UUID branchId,@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{3,40}") String code){}
  public record Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum,String eligibility,Integer perCustomerLimit,BigDecimal maxDiscount,int minimumPriorVisits){public Coupon(UUID id,String code,String type,BigDecimal value,BigDecimal minimum){this(id,code,type,value,minimum,"ALL",null,null,1);}}

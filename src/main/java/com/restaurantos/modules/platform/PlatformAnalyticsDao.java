@@ -17,7 +17,7 @@ public class PlatformAnalyticsDao {
             """);
         Long branches=jdbc.queryForObject("SELECT COUNT(*) FROM branches",Long.class);
         var totals=jdbc.queryForMap("""
-            SELECT COUNT(*) AS orders,COALESCE(SUM(total_amount),0) AS gross
+            SELECT COUNT(*) AS orders,COALESCE(SUM(total_amount-COALESCE(gst_tax,0)),0) AS gross
             FROM restaurant_orders WHERE created_at>=NOW()-INTERVAL '30 days'
             """);
         List<Day> days=jdbc.query("""
@@ -27,7 +27,7 @@ public class PlatformAnalyticsDao {
                                      INTERVAL '1 day')::date AS day
             ), orders_by_day AS (
               SELECT (created_at AT TIME ZONE 'UTC')::date AS day,
-                     COUNT(*) AS orders,COALESCE(SUM(total_amount),0) AS gross
+                     COUNT(*) AS orders,COALESCE(SUM(total_amount-COALESCE(gst_tax,0)),0) AS gross
               FROM restaurant_orders
               WHERE created_at>=((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date - 6) AT TIME ZONE 'UTC'
               GROUP BY 1

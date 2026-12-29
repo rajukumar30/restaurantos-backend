@@ -388,6 +388,26 @@ class PickupPostgresTest {
                     receipt.items().stream().mapToLong(item->item.quantity()*item.unitPricePaise()).sum());
             assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM pickup_promotion_reservations WHERE promotion_id=?",Integer.class,promo));
         }
+
+        // GST added on top is charged through the gateway and invoiced once, when the payment is captured.
+        UUID owner = UUID.randomUUID();
+        jdbc.update("INSERT INTO app_users(id,name,email,password_hash) VALUES(?,'Owner',?,'disabled')",owner,owner+"@example.invalid");
+        jdbc.update("""
+                INSERT INTO gst_profiles(id,tenant_id,branch_id,scheme,gstin,legal_name,address,rate,prices_include_tax,invoice_prefix,created_by)
+                VALUES(gen_random_uuid(),?,?,'REGULAR','27AAPFU0939F1ZV','Fixture','Pune',5,false,'PK',?)
+                """,tenant,branch,owner);
+        assertEquals(0,new BigDecimal("5").compareTo(service.menu(branch).gstExtraRate()));
+        var plain = new CheckoutRequest(items,"Guest","+919876543210",null,15000L);
+        assertEquals(new Quote(15000,0,15750,null,750),service.quote(branch,plain,null));
+        String taxed = "ef".repeat(32), taxedSuffix = "tax" + suffix;
+        assertEquals(409,assertThrows(ResponseStatusException.class,()->service.checkout(branch,taxed,plain)).getStatusCode().value());
+        when(gateway.createOrder(eq(merchant),any(),eq(15750L),eq("INR"))).thenReturn("order_"+taxedSuffix);
+        service.checkout(branch,taxed,new CheckoutRequest(items,"Guest","+919876543210",null,15750L));
+        for (int delivery = 0; delivery < 2; delivery++) service.webhook(branch,captured(taxedSuffix,15750),"verified");
+        assertEquals(750,service.track(branch,taxed).gstPaise());
+        assertEquals("15000|375|375|15750",jdbc.queryForObject("""
+                SELECT concat_ws('|',taxable_paise,cgst_paise,sgst_paise,total_paise) FROM gst_invoices WHERE tenant_id=?
+                """,String.class,tenant));
     }
 
     @Test void pickupReceiptAndFeedbackShareTheSameExpiryAndAccessScope() throws Exception {

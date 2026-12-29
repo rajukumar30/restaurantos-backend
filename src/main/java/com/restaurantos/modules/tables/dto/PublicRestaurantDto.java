@@ -9,7 +9,10 @@ public final class PublicRestaurantDto {
     public record BranchSummary(UUID id, String name) {}
     public record RestaurantMenu(String restaurantName, String slug, List<BranchSummary> branches,
                                  UUID branchId, String branchName, List<MenuCategory> categories, BrandingSettings branding,
-                                 RestaurantServiceType serviceType) {
+                                 RestaurantServiceType serviceType, java.math.BigDecimal gstExtraRate) {
+ public RestaurantMenu(String restaurantName,String slug,List<BranchSummary> branches,UUID branchId,String branchName,List<MenuCategory> categories,BrandingSettings branding,RestaurantServiceType serviceType){this(restaurantName,slug,branches,branchId,branchName,categories,branding,serviceType,null);}
+ /** GST percentage added on top of these prices, or null when nothing is added. */
+ public RestaurantMenu withGstExtraRate(java.math.BigDecimal rate){return new RestaurantMenu(restaurantName,slug,branches,branchId,branchName,categories,branding,serviceType,rate);}
  public RestaurantMenu(String restaurantName,String slug,List<BranchSummary> branches,UUID branchId,String branchName,List<MenuCategory> categories,BrandingSettings branding){this(restaurantName,slug,branches,branchId,branchName,categories,branding,RestaurantServiceType.TABLE_SERVICE);}
  public RestaurantMenu(String restaurantName,String slug,List<BranchSummary> branches,UUID branchId,String branchName,List<MenuCategory> categories){this(restaurantName,slug,branches,branchId,branchName,categories,BrandingSettings.defaults(restaurantName));}
  }

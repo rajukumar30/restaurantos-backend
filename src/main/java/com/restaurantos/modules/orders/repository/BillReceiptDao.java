@@ -1,5 +1,7 @@
 package com.restaurantos.modules.orders.repository;
 
+import com.restaurantos.modules.gst.GstDao;
+import com.restaurantos.modules.gst.GstDto;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
@@ -34,8 +36,15 @@ public class BillReceiptDao {
             """;
 
     private final JdbcTemplate jdbc;
+    private final GstDao gst;
 
-    public BillReceiptDao(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    public BillReceiptDao(JdbcTemplate jdbc) { this.jdbc = jdbc; this.gst = new GstDao(jdbc); }
+
+    /** The GST invoice for this bill, or null when it was settled without GST. */
+    public GstDto.Invoice invoice(ReceiptData receipt) {
+        return (receipt.pickupId() != null ? gst.pickupInvoice(receipt.tenantId(), receipt.pickupId())
+                : gst.visitInvoice(receipt.tenantId(), receipt.visitId())).orElse(null);
+    }
 
     public record ReceiptData(UUID visitId, String billNumber, String tableName, UUID tenantId, UUID branchId, UUID pickupId) {
         public ReceiptData(UUID visitId, String billNumber, String tableName, UUID tenantId, UUID branchId) {
